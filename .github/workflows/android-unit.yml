@@ -99,8 +99,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/private"
           set +e
-          gradle --no-daemon --console=plain :app:testDebugUnitTest > "$RUNNER_TEMP/private/gradle.log" 2>&1
-          status=$?
+          # Robolectric downloads its Android jars from Maven Central at test time, and that fetch is
+          # sometimes refused (Nov 30: "Failed to fetch maven artifact org.robolectric:android-all…",
+          # on main too). Run again, at most twice, only when that download is what failed.
+          for attempt in 1 2 3; do
+            gradle --no-daemon --console=plain :app:testDebugUnitTest > "$RUNNER_TEMP/private/gradle.log" 2>&1
+            status=$?
+            [ $status -eq 0 ] && break
+            grep -rqs 'Failed to fetch maven artifact org.robolectric' app/build/test-results "$RUNNER_TEMP/private/gradle.log" || break
+            [ $attempt -lt 3 ] && { echo "android unit: Robolectric download refused, trying again ($attempt)"; sleep 30; }
+          done
           set -e
           python3 -I "$GITHUB_WORKSPACE/tools/report.py" junit app/build/test-results "$RUNNER_TEMP/private/errors.md"
           python3 -I "$GITHUB_WORKSPACE/tools/report.py" xcode "$RUNNER_TEMP/private/gradle.log" "$RUNNER_TEMP/private/compile.md" >/dev/null
