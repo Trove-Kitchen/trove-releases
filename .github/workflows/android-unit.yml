@@ -99,15 +99,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/private"
           set +e
-          # Robolectric downloads its Android jars from Maven Central at test time, and that fetch is
-          # sometimes refused (Nov 30: "Failed to fetch maven artifact org.robolectric:android-all…",
-          # on main too). Run again, at most twice, only when that download is what failed.
+          # Gradle's dependencies and Robolectric's Android jars come from Maven Central, which sometimes
+          # refuses the runner (Nov 30: 429s, and "Failed to fetch maven artifact org.robolectric:…", on
+          # main too). Run again, at most twice, only when a refused download is what failed.
           for attempt in 1 2 3; do
             gradle --no-daemon --console=plain :app:testDebugUnitTest > "$RUNNER_TEMP/private/gradle.log" 2>&1
             status=$?
             [ $status -eq 0 ] && break
-            grep -rqs 'Failed to fetch maven artifact org.robolectric' app/build/test-results "$RUNNER_TEMP/private/gradle.log" || break
-            [ $attempt -lt 3 ] && { echo "android unit: Robolectric download refused, trying again ($attempt)"; sleep 30; }
+            # Also a dependency Gradle itself couldn't download (Maven Central answering 429, or a dropped GET).
+            grep -rqsE 'Failed to fetch maven artifact org\.robolectric|Received status code 429|Could not (GET|download|resolve|HEAD) ' \
+              app/build/test-results "$RUNNER_TEMP/private/gradle.log" || break
+            [ $attempt -lt 3 ] && { echo "android unit: a download was refused, trying again ($attempt)"; sleep 45; }
           done
           set -e
           python3 -I "$GITHUB_WORKSPACE/tools/report.py" junit app/build/test-results "$RUNNER_TEMP/private/errors.md"
