@@ -155,9 +155,15 @@ jobs:
               for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "RESOLVER_BASE_URL"):
                   f.write(f"{k}={esc(os.environ[k])}\n")
           PY
-          gradle --no-daemon --console=plain :app:assembleDebug > "$RUNNER_TEMP/private/gradle.log" 2>&1 \
-            || { echo "The debug build failed; run Trove Android unit tests for the errors."; exit 1; }
-          echo "build passed"
+          # Maven Central sometimes refuses the runner's dependency downloads (Nov 30 – Dec 1). Build
+          # again, at most twice, only when a refused download is what failed (as android-unit.yml).
+          for attempt in 1 2 3; do
+            gradle --no-daemon --console=plain :app:assembleDebug > "$RUNNER_TEMP/private/gradle.log" 2>&1 && { echo "build passed"; exit 0; }
+            grep -qsE 'Received status code 429|Could not (GET|download|resolve|HEAD) ' "$RUNNER_TEMP/private/gradle.log" || break
+            [ $attempt -lt 3 ] && { echo "android build: a download was refused, trying again ($attempt)"; sleep 45; }
+          done
+          echo "The debug build failed; run Trove Android unit tests for the errors."
+          exit 1
 
       - name: Let the emulator use KVM
         run: |
