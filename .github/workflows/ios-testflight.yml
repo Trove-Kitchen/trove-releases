@@ -1,8 +1,9 @@
 name: Trove iOS
 
 # Builds Trove from Trove-Kitchen/trove-app on a free public-repo macOS runner,
-# signs it with App Store Connect automatic signing, and either validates the
-# result with Apple (the default) or sends it to TestFlight.
+# signs it with the stored distribution certificate and App Store profiles
+# (automatic signing only when those secrets are missing), and either validates
+# the result with Apple (the default) or sends it to TestFlight.
 #
 # Source never lives here. The trove-kitchen-ci GitHub App (contents: read,
 # installed on trove-app and trove-commerce only) mints a short-lived token
@@ -220,27 +221,12 @@ jobs:
       - name: Show the Xcode on this Mac
         run: xcodebuild -version
 
-      - name: Archive
-        working-directory: app
-        run: |
-          xcodebuild \
-            -workspace Munch.xcworkspace \
-            -scheme Munch \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Munch.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPLE_KEY_PATH" \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER_ID" \
-            CURRENT_PROJECT_VERSION="${{ inputs.build_number }}" \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            archive
-
       # Manual signing (local lane, Nov 3): trove-testflight's App Manager key can't use
       # cloud-managed signing, so when the distribution certificate and the two App Store
-      # profiles are stored here, export signs with them. Otherwise export stays automatic.
+      # profiles are stored here, both archive and export sign with them. This runs before
+      # Archive so a fresh runner already has an identity: automatic signing there makes
+      # Xcode mint a new Apple Development certificate every run, which hit Apple's
+      # certificate cap (Dec 2). Without the secrets, both steps fall back to automatic.
       - name: Install the distribution certificate and profiles (when stored)
         id: signing
         env:
@@ -250,7 +236,7 @@ jobs:
           PROFILE_SHARE: ${{ secrets.IOS_PROFILE_SHARE_BASE64 }}
         run: |
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$PROFILE_APP" ] || [ -z "$PROFILE_SHARE" ]; then
-            echo "No manual signing secrets; export uses automatic signing."
+            echo "No manual signing secrets; archive and export use automatic signing."
             echo "manual=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -281,6 +267,53 @@ jobs:
             echo "$kind profile installed for ${appid#*.}"
           done
           echo "manual=true" >> "$GITHUB_OUTPUT"
+
+      - name: Archive
+        working-directory: app
+        env:
+          MANUAL: ${{ steps.signing.outputs.manual }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          if [ "$MANUAL" = true ]; then
+            # Command-line build settings reach every target, so the two profiles go in an
+            # xcconfig keyed by target name: the app target gets $APP_PROFILE and the share
+            # extension $SHARE_PROFILE. Other targets (Swift packages) resolve to no profile.
+            # If trove-app renames either target, its profile resolves empty and Archive
+            # fails with a missing-profile error naming that target.
+            cfg="$RUNNER_TEMP/signing.xcconfig"
+            {
+              echo "CODE_SIGN_STYLE = Manual"
+              echo "CODE_SIGN_IDENTITY = Apple Distribution"
+              echo "CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution"
+              echo "DEVELOPMENT_TEAM = $TEAM_ID"
+              echo "TROVE_PROFILE_Munch = $APP_PROFILE"
+              echo "TROVE_PROFILE_MunchShareExtension = $SHARE_PROFILE"
+              echo 'PROVISIONING_PROFILE_SPECIFIER = $(TROVE_PROFILE_$(TARGET_NAME))'
+            } > "$cfg"
+            echo "Archive signs manually with the stored distribution certificate and profiles."
+            signing=(-xcconfig "$cfg")
+          else
+            # Fallback only: automatic signing creates a development certificate on a
+            # fresh runner and can hit Apple's certificate cap.
+            echo "::warning::No manual signing secrets; archiving with automatic signing."
+            signing=(
+              -allowProvisioningUpdates
+              -authenticationKeyPath "$APPLE_KEY_PATH"
+              -authenticationKeyID "$KEY_ID"
+              -authenticationKeyIssuerID "$ISSUER_ID"
+              DEVELOPMENT_TEAM="$TEAM_ID"
+              CODE_SIGN_STYLE=Automatic
+            )
+          fi
+          xcodebuild \
+            -workspace Munch.xcworkspace \
+            -scheme Munch \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Munch.xcarchive" \
+            "${signing[@]}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive
 
       - name: Export a signed build
         env:
