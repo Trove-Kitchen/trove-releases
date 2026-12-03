@@ -1,0 +1,96 @@
+# Which device flows a change to a trove-app path can affect. Read by tools/plan_flows.py when
+# device-tests.yml runs with flows=affected. File names and globs only, never file contents.
+#
+# glob      A path in trove-app. * stays inside one folder, ** crosses folders, ? is one character.
+# platform  ios, android or both: the device run the change can affect. A change under Munch/ never
+#           starts the Android run, and one under android/ never starts the iPhone run.
+# flows     Flow keys from tools/flow_info.tsv, comma separated. * is every flow, - is none. A flow's
+#           prerequisites (needs_* in flow_info.tsv) are added to the run on their own.
+#
+# A changed file takes the FIRST row whose glob matches it, so a specific row goes above the broader
+# one it sits inside. A file that matches no row runs every flow on both platforms: when in doubt, run
+# everything. Shared code (sign-in, navigation, the design system, project files, the flows themselves)
+# is listed with * so a broader row added later can't narrow it.
+#
+# glob	platform	flows
+
+# The flows, the workflows that run them and the build setup change what every run does.
+flows/**	both	*
+.github/**	both	*
+docs/design/tokens.json	both	*
+scripts/design-tokens/**	both	*
+
+# Shared: sign-in and account, navigation, the design system, project files.
+Munch/AuthService.swift	ios	*
+Munch/Munch_App.swift	ios	*
+Munch/ContentView.swift	ios	*
+Munch/GettingStartedCard.swift	ios	*
+Munch/GuidedFlow.swift	ios	*
+Munch/EducationWalkthrough.swift	ios	*
+Munch/TroveComponents.swift	ios	*
+Munch/Assets.xcassets/**	ios	*
+Munch/Info.plist	ios	*
+Munch/*.entitlements	ios	*
+Munch.xcodeproj/**	ios	*
+Munch.xcworkspace/**	ios	*
+android/app/src/main/java/**/MainActivity.kt	android	*
+android/app/src/main/java/**/Account.kt	android	*
+android/app/src/main/java/**/Onboarding*.kt	android	*
+android/app/src/main/java/**/GoogleSignIn.kt	android	google-sign-in
+android/app/src/main/java/**/TroveComponents.kt	android	*
+android/app/src/main/java/**/TroveTokens.kt	android	*
+android/app/src/main/java/**/Ui.kt	android	*
+android/app/src/main/AndroidManifest.xml	android	*
+android/app/src/main/res/**	android	*
+android/*.kts	android	*
+android/app/*.kts	android	*
+android/gradle.properties	android	*
+android/gradle/**	android	*
+
+# Features whose files belong to one flow or a few.
+Munch/Grocery*.swift	ios	stock-grocery-item
+android/app/src/main/java/**/Grocery*.kt	android	stock-grocery-item
+android/app/src/main/java/**/KrogerCart.kt	android	stock-grocery-item
+Munch/Plate*.swift	ios	plates
+Munch/Plates.swift	ios	plates
+Munch/ShareCard.swift	ios	plates
+android/app/src/main/java/**/Plate*.kt	android	plates
+android/app/src/main/java/**/ShareCard*.kt	android	plates
+Munch/MealPlanViewController.swift	ios	add-to-meal-plan,stock-grocery-item,plates
+android/app/src/main/java/**/PlanSync.kt	android	add-to-meal-plan,stock-grocery-item,plates
+Munch/Notices.swift	ios	notification-settings,notifications-screen
+Munch/ActivityFeed.swift	ios	notification-settings,notifications-screen
+android/app/src/main/java/**/Notices.kt	android	notification-settings,notifications-screen
+android/app/src/main/java/**/Activity*.kt	android	notification-settings,notifications-screen
+android/app/src/main/java/**/MealReminders.kt	android	notification-settings,notifications-screen
+android/app/src/main/java/**/TrovePush.kt	android	notification-settings,notifications-screen
+Munch/ImportRecipeSheet.swift	ios	import-and-collect,step-photos,save-stays-on-recipe
+Munch/VideoRecipeImport.swift	ios	import-and-collect,step-photos,save-stays-on-recipe
+android/app/src/main/java/**/LinkImport.kt	android	import-and-collect,step-photos,save-stays-on-recipe
+android/app/src/main/java/**/ImportAttempts.kt	android	import-and-collect,step-photos,save-stays-on-recipe
+android/app/src/main/java/**/PastedRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe
+android/app/src/main/java/**/ReviewRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe
+android/app/src/main/java/**/SaveToast.kt	android	import-and-collect,step-photos,save-stays-on-recipe
+Munch/DiscoverShelvesView.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
+Munch/FeaturedCollections.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
+android/app/src/main/java/**/Discover.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
+android/app/src/main/java/**/FeaturedScreens.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
+
+# Nothing the phones run: documents, the web site, the video service (its own checks: resolver-container
+# and import-check), marketing content and spikes. Below the shared rows, so tokens.json still runs all.
+docs/**	both	-
+content/**	both	-
+spikes/**	both	-
+web/**	both	-
+services/video-resolver/**	both	-
+**/*.md	both	-
+LICENSE	both	-
+.gitignore	both	-
+.claude/**	both	-
+
+# Everything else in an app is shared by its screens.
+Munch/**	ios	*
+MunchMatching/**	ios	*
+MunchShareExtension/**	ios	*
+CareKit-2-2.1-slider/**	ios	*
+android/**	android	*
