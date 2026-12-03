@@ -239,6 +239,10 @@ jobs:
           # Optional: a build without that extension doesn't need it, and a build with it
           # and no profile fails at Archive naming the target.
           PROFILE_NOTIF: ${{ secrets.IOS_PROFILE_NOTIFICATIONS_BASE64 }}
+          # TroveWidgets (ade-studios.Munch-RKCK.widgets, the cooking Live Activity, trove-app plating PR 5).
+          # Optional the same way: a build without that extension doesn't need it, and a build with it
+          # and no profile fails at Archive naming the target.
+          PROFILE_WIDGETS: ${{ secrets.IOS_PROFILE_WIDGETS_BASE64 }}
         run: |
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$PROFILE_APP" ] || [ -z "$PROFILE_SHARE" ]; then
             echo "No manual signing secrets; archive and export use automatic signing."
@@ -259,6 +263,7 @@ jobs:
           mkdir -p "$dir"
           kinds="APP SHARE"
           if [ -n "$PROFILE_NOTIF" ]; then kinds="$kinds NOTIF"; else echo "No notification service profile stored."; fi
+          if [ -n "$PROFILE_WIDGETS" ]; then kinds="$kinds WIDGETS"; else echo "No widgets profile stored."; fi
           for kind in $kinds; do
             var="PROFILE_$kind"
             file="$RUNNER_TEMP/private/$kind.mobileprovision"
@@ -297,6 +302,7 @@ jobs:
               echo "TROVE_PROFILE_Munch = $APP_PROFILE"
               echo "TROVE_PROFILE_MunchShareExtension = $SHARE_PROFILE"
               echo "TROVE_PROFILE_TroveNotificationService = ${NOTIF_PROFILE:-}"
+              echo "TROVE_PROFILE_TroveWidgets = ${WIDGETS_PROFILE:-}"
               echo 'PROVISIONING_PROFILE_SPECIFIER = $(TROVE_PROFILE_$(TARGET_NAME))'
             } > "$cfg"
             echo "Archive signs manually with the stored distribution certificate and profiles."
@@ -359,6 +365,7 @@ jobs:
               <key>${APP_BUNDLE}</key><string>${APP_PROFILE}</string>
               <key>${SHARE_BUNDLE}</key><string>${SHARE_PROFILE}</string>
               ${NOTIF_BUNDLE:+<key>${NOTIF_BUNDLE}</key><string>${NOTIF_PROFILE}</string>}
+              ${WIDGETS_BUNDLE:+<key>${WIDGETS_BUNDLE}</key><string>${WIDGETS_PROFILE}</string>}
             </dict>"
           else
             signing="<key>signingStyle</key><string>automatic</string>"
