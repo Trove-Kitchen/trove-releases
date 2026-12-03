@@ -8,8 +8,10 @@ and screenshots to the private trove-renders, and attaches the still-encrypted
 archives (which hold the recordings) to a trove-renders release. Recordings
 never enter trove-renders' git history.
 
-  renders.py seal <platform> <output dir>       -> $RUNNER_TEMP/sealed/<platform>.{age,json}
-  renders.py verdict <platform>                 exits 1 if a flow failed or none ran
+  renders.py seal <platform> <output dir> [shard]  -> $RUNNER_TEMP/sealed/<platform>[-<shard>].{age,json}
+  renders.py verdict <platform> [shard]            exits 1 if a flow failed or none ran
+A split device run seals one archive per shard (shard like s2); publish merges the shards of a platform into one
+report. Every shard's output folder is named <platform>, so the archives unpack into one tree.
   renders.py publish <kind> <sha> <sealed dir>  kind: device-tests | web-flows | store-screenshots
 
 Environment:
@@ -72,34 +74,41 @@ def flows_from_junit(out: Path) -> list[dict]:
             failed = case.find("failure") is not None or case.find("error") is not None
             skipped = case.find("skipped") is not None
             name = re.sub(r"[^A-Za-z0-9 ._:/()-]", "", case.get("name") or "?")[:120]
-            flows.append({"flow": name, "result": "skipped" if skipped else "failed" if failed else "passed"})
+            # "file" orders a merged report: the flow's file name, from report-<file>.xml
+            flows.append({"flow": name, "result": "skipped" if skipped else "failed" if failed else "passed",
+                          "file": re.sub(r"^report-(setup-|missing-)?|\.xml$", "", report.name)[:120]})
     return flows
 
 
-def seal(platform: str, out_dir: str) -> None:
-    if not PLATFORM.fullmatch(platform):
-        sys.exit("platform must be ios, android or web")
+def stem(platform: str, shard: str = "") -> str:
+    if not PLATFORM.fullmatch(platform) or (shard and not re.fullmatch(r"s[1-9]", shard)):
+        sys.exit("platform must be ios, android or web, and a shard like s2")
+    return f"{platform}-{shard}" if shard else platform
+
+
+def seal(platform: str, out_dir: str, shard: str = "") -> None:
+    name = stem(platform, shard)
     out, sealed = Path(out_dir), temp() / "sealed"
     sealed.mkdir(parents=True, exist_ok=True)
     flows = flows_from_junit(out) if out.is_dir() else []
-    (sealed / f"{platform}.json").write_text(json.dumps({"platform": platform, "flows": flows}, indent=2) + "\n")
+    (sealed / f"{name}.json").write_text(json.dumps({"platform": platform, "shard": shard, "flows": flows}, indent=2) + "\n")
     for f in flows:
         print(f"{platform}: {f['result']:<8} {f['flow']}")
     if not out.is_dir():
         print(f"{platform}: no output to seal")
         return
     tar = subprocess.Popen(["tar", "-C", str(out.parent), "-cf", "-", out.name], stdout=subprocess.PIPE)
-    subprocess.run(["age", "-r", recipient(), "-o", str(sealed / f"{platform}.age")], stdin=tar.stdout, check=True)
+    subprocess.run(["age", "-r", recipient(), "-o", str(sealed / f"{name}.age")], stdin=tar.stdout, check=True)
     if tar.wait():
         sys.exit("tar failed")
-    print(f"{platform}: sealed {(sealed / f'{platform}.age').stat().st_size} bytes")
+    print(f"{platform}: sealed {(sealed / f'{name}.age').stat().st_size} bytes")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             f.write("sealed=true\n")
 
 
-def verdict(platform: str) -> None:
-    summary = temp() / "sealed" / f"{platform}.json"
+def verdict(platform: str, shard: str = "") -> None:
+    summary = temp() / "sealed" / f"{stem(platform, shard)}.json"
     flows = json.loads(summary.read_text())["flows"] if summary.is_file() else []
     failed = [f["flow"] for f in flows if f["result"] != "passed"]
     if not flows:
@@ -139,11 +148,12 @@ def safe_extract(archive: Path, dest: Path) -> None:
 
 def previews(src: Path, dest: Path) -> list[Path]:
     """Small MP4 previews under dest/previews/, one per recording previewable.txt allows, or none without ffmpeg."""
-    allowed = src / "previewable.txt"
-    if not allowed.is_file() or not shutil.which("ffmpeg"):
+    # One list per shard of a split run (previewable-s2.txt), or the one previewable.txt.
+    lists = sorted(src.glob("previewable*.txt"))
+    if not lists or not shutil.which("ffmpeg"):
         return []
     parts: dict[str, list[Path]] = {}
-    for name in allowed.read_text().split():
+    for name in sorted({n for f in lists for n in f.read_text().split()}):
         found = sorted(src.rglob(f"{name}.mp4")) if PREVIEW_NAME.fullmatch(name) else []
         if found:
             parts.setdefault(name.split("--")[0], []).append(found[0])
@@ -228,7 +238,7 @@ def readme(kind: str, sha: str, run_url: str, summaries: list[dict], files: dict
             lines += [""] + [f"![{Path(f).stem}]({f})" for f in shots[:40]]
         lines.append("")
     lines += ["## Recordings", "",
-              f"Encrypted assets of the release `{tag}` (one `.age` per platform). Decrypt with the renders key:",
+              f"Encrypted assets of the release `{tag}` (one `.age` per platform, or per shard of a split run). Decrypt with the renders key:",
               "`age -d -i key.txt android.age | tar -x`", ""]
     return "\n".join(lines)
 
@@ -267,6 +277,17 @@ def git(args: list[str], cwd: Path, auth: str, check: bool = True) -> int:
     return result.returncode
 
 
+def merge_shards(summaries: list[dict]) -> list[dict]:
+    """One summary per platform: the shards of a split run joined, flows in their file order."""
+    merged: dict[str, dict] = {}
+    for s in summaries:
+        into = merged.setdefault(s["platform"], {"platform": s["platform"], "flows": []})
+        into["flows"] += s.get("flows", [])
+    for s in merged.values():
+        s["flows"].sort(key=lambda f: f.get("file") or f["flow"])
+    return [merged[p] for p in sorted(merged)]
+
+
 def publish(kind: str, sha: str, sealed_dir: str) -> None:
     if kind not in ("device-tests", "web-flows", "store-screenshots") or not SHA.fullmatch(sha):
         sys.exit(__doc__)
@@ -276,6 +297,7 @@ def publish(kind: str, sha: str, sealed_dir: str) -> None:
     sealed = Path(sealed_dir)
     summaries = [json.loads(p.read_text()) for p in sorted(sealed.glob("*.json"))]
     summaries = [s for s in summaries if PLATFORM.fullmatch(str(s.get("platform")))]
+    summaries = merge_shards(summaries)
     if not summaries:
         sys.exit("Nothing was sealed; nothing to publish.")
     folder = f"{datetime.datetime.now(datetime.UTC):%Y-%m-%d}-{sha[:12]}"

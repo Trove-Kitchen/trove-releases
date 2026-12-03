@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Run trove-app's Maestro flows on the one booted simulator or emulator.
 #   run_flows.sh <ios|android> <app file>
+# FLOWS (optional): the flow file names to run, in order, e.g. "01-sign-in 02-import-and-collect"; unset runs every
+# flow in file order. SETUP_FLOWS (optional): those of FLOWS that only get the account and app ready for the others
+# (a shard of a split run): they run first, their reports and recordings are dropped, and only a failure is
+# recorded, as a failed flow named "<flow> (setup)". SHARD (optional): the shard's label, e.g. s2.
 # Maestro echoes typed text, so its console stays in the private log; the
 # junit report, screenshots and recordings land in $RUNNER_TEMP/flows-out/<platform>.
 # Always exits 0: renders.py verdict decides pass or fail after sealing.
@@ -9,7 +13,9 @@ platform="$1"; app="$2"
 tools="$(cd "$(dirname "$0")" && pwd)"
 src="$RUNNER_TEMP/trove-source"
 out="$RUNNER_TEMP/flows-out/$platform"
-mkdir -p "$out" "$RUNNER_TEMP/private"
+setup_out="$RUNNER_TEMP/flows-setup/$platform"
+mkdir -p "$out" "$setup_out" "$RUNNER_TEMP/private"
+shard="${SHARD:-}"
 # iPhone screenshots get Apple's clean status bar (9:41, full signal and battery), so a device-test
 # screenshot can be used as it is (store assets, social slides). Display only; the app can't tell.
 status_bar() {
@@ -32,7 +38,7 @@ fi
 python3 -I "$tools/remove_test_imports.py" || true
 # On request (device-tests input long_plan): a long meal plan, to check sign-in with one.
 python3 -I "$tools/seed_long_plan.py" || true
-cd "$out"
+cd "$out" || exit 0
 echo "$platform: setup before the first flow took $SECONDS s"
 # One Maestro run per flow, in file order (01-, 02-, ...), each capped at $flow_limit seconds: Maestro's iOS driver
 # sometimes hangs (often while stopping a recording), and a hang should cost one attempt, not the whole job.
@@ -41,8 +47,9 @@ flow_limit=600
 # Runner failures (below) are retried on a fresh device: up to 2 retries for one flow, 4 for the whole run.
 # Flow failures (a report with a failed step) are never retried.
 flow_retries=2; run_retries=4
-run_flow() {  # <flow file>
-  local name; name="$(basename "$1" .yaml)"
+run_flow() {  # <flow file> <folder for its report, screenshots and recordings>
+  local name dest; name="$(basename "$1" .yaml)"; dest="$2"
+  cd "$dest" || return 127
   # The timeout runs Maestro in its own process group and stops the whole group, so no xcodebuild, XCTest
   # runner or recorder outlives a hung attempt and holds the driver for the next one. Exit 142 means timed out.
   # The iOS driver (an XCTest runner) can be slow to come up on a busy runner: give it five minutes
@@ -56,7 +63,7 @@ run_flow() {  # <flow file>
       kill "KILL", -$pid; waitpid $pid, 0; exit 142 };
     alarm $limit; waitpid $pid, 0; alarm 0;
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$flow_limit" maestro test "$1" \
-    --format junit --output "$out/report-$name.xml" --test-output-dir "$out/maestro" \
+    --format junit --output "$dest/report-$name.xml" --test-output-dir "$dest/maestro" \
     -e APP_ID="$app_id" \
     -e TROVE_TEST_EMAIL="$TROVE_TEST_EMAIL" -e TROVE_TEST_PASSWORD="$TROVE_TEST_PASSWORD" \
     >> "$RUNNER_TEMP/private/maestro-$platform.log" 2>&1
@@ -103,7 +110,7 @@ fresh_device() {
 # Android: the app's log for each flow (its process, plus the crash buffer), with the test account's email and
 # password masked. It is sealed with the rest and published only to the private trove-renders.
 logcat_start() { [ "$platform" = android ] && adb logcat -c > /dev/null 2>&1; return 0; }
-logcat_save() {  # <flow name>
+logcat_save() {  # <flow name> <output dir>
   [ "$platform" = android ] || return 0
   local pid; pid="$(adb shell pidof "$app_id" 2> /dev/null | tr -d '\r' | awk '{print $1}')"
   {
@@ -112,26 +119,42 @@ logcat_save() {  # <flow name>
     else echo "--- app not running at the end of the flow"; fi
   } | TE="${TROVE_TEST_EMAIL:-}" TP="${TROVE_TEST_PASSWORD:-}" perl -pe '
       BEGIN { @s = grep { length } ($ENV{TE}, $ENV{TP}) }
-      for my $x (@s) { s/\Q$x\E/[masked]/g }' | tail -c 2000000 > "$out/logcat-$1.log"
+      for my $x (@s) { s/\Q$x\E/[masked]/g }' | tail -c 2000000 > "$2/logcat-$1.log"
   return 0
 }
+# Failed flow report for a setup flow: a shard whose setup fails ran none of its own flows, and says so.
+fail_report() {  # <flow stem> <report file>
+  printf '<testsuite name="setup" tests="1" failures="1"><testcase name="%s (setup)"><failure message="setup failed"/></testcase></testsuite>\n' "$1" > "$2"
+}
+if [ -n "${FLOWS:-}" ]; then
+  read -r -a names <<< "$FLOWS"
+else
+  names=(); for flow in "$src"/flows/[0-9]*.yaml; do names+=("$(basename "$flow" .yaml)"); done
+fi
+is_setup() { case " ${SETUP_FLOWS:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 status=0; retried=0
-for flow in "$src"/flows/[0-9]*.yaml; do
-  name="$(basename "$flow" .yaml)"
+for name in "${names[@]}"; do
+  flow="$src/flows/$name.yaml"
+  if is_setup "$name"; then dest="$setup_out"; else dest="$out"; fi
+  if ! [[ "$name" =~ ^[0-9][A-Za-z0-9-]*$ ]] || [ ! -f "$flow" ]; then
+    echo "$platform: $name: no such flow in this commit"; status=1
+    [[ "$name" =~ ^[0-9][A-Za-z0-9-]*$ ]] && fail_report "$name" "$out/report-missing-$name.xml"
+    break
+  fi
   attempt=1
   while :; do
     began=$SECONDS; logged=$(log_lines)
     logcat_start
-    run_flow "$flow"; status=$?
-    logcat_save "$name"
+    run_flow "$flow" "$dest"; status=$?
+    logcat_save "$name" "$dest"
     took=$((SECONDS - began))
-    if ! runner_failed "$out/report-$name.xml" "$status"; then
+    if ! runner_failed "$dest/report-$name.xml" "$status"; then
       if [ "$status" -eq 0 ]; then echo "$platform: $name: passed (attempt $attempt, $took s)"
       else echo "$platform: $name: flow failure (attempt $attempt, $took s, maestro exited $status): a step failed; see the report"; fi
       break
     fi
     # A timed-out attempt may leave a partial report; it is no verdict on the app.
-    rm -f "$out/report-$name.xml"
+    rm -f "$dest/report-$name.xml"
     if [ "$attempt" -gt "$flow_retries" ] || [ "$retried" -ge "$run_retries" ]; then
       echo "$platform: $name: runner failure (attempt $attempt, $took s, $(runner_reason "$status" "$logged")); no retries left, so this flow has no result"
       break
@@ -140,6 +163,11 @@ for flow in "$src"/flows/[0-9]*.yaml; do
     fresh_device
     attempt=$((attempt + 1)); retried=$((retried + 1))
   done
+  if is_setup "$name"; then
+    # Setup is no result of its own: drop it, but a failed one is recorded, since the shard's flows cannot run.
+    if [ "$status" -ne 0 ]; then fail_report "$name" "$out/report-setup-$name.xml"; echo "$platform: setup flow $name failed, so the rest of this shard did not run"; fi
+    rm -f "$setup_out/report-$name.xml"
+  fi
   # A flow that really failed, or a runner that kept failing, stops the run, as Maestro's continueOnFailure: false did.
   if [ "$status" -ne 0 ]; then break; fi
 done
@@ -148,6 +176,6 @@ echo "$platform: maestro exited $status"
 for d in "$out"/maestro/*/*/; do [ -d "$d" ] && echo "$platform: started  $(basename "$d")"; done
 python3 -I "$tools/check_account_plan.py" "$platform" || true
 # The recordings that never film the password being typed; only these become clear previews at publish.
-python3 -I "$tools/previewable.py" "$src/flows" > "$out/previewable.txt" || true
+python3 -I "$tools/previewable.py" "$src/flows" > "$out/previewable${shard:+-$shard}.txt" || true
 # Screenshots and recordings from the flows are written to the working directory.
 exit 0

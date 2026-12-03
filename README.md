@@ -140,7 +140,8 @@ Repository secrets (every workflow):
 
 `trove-device-tests` environment (no reviewer; staging only):
 
-- `TROVE_TEST_EMAIL`, `TROVE_TEST_PASSWORD` — the staging test account
+- `TROVE_TEST_EMAIL`, `TROVE_TEST_PASSWORD` — the staging test account (the fallback when the pool below is empty or incomplete for the run's lane)
+- `TROVE_TEST_EMAIL_1`..`6`, `TROVE_TEST_PASSWORD_1`..`6` — the device-test account pool: six staging accounts in two lanes (1-3 and 4-6). Device tests split a run across shards, one account each; a run takes lane `pr_number % 2 + 1`
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `RESOLVER_BASE_URL` — **staging** values. `tools/require_staging.sh` refuses to run if they point anywhere else.
 - `TROVE_RENDERS_AGE_KEY` — the age private key, used only by the publish jobs to decrypt reports before committing them to trove-renders. Without it, only verdicts are committed.
 - `TROVE_RENDERS_APP_ID`, `TROVE_RENDERS_APP_PRIVATE_KEY` — the `trove-kitchen-renders` app (here or as repository secrets)
@@ -152,6 +153,15 @@ Repository variable `TROVE_RENDERS_AGE_RECIPIENT` — the age public key. Test j
 - `TROVE_ANDROID_UPLOAD_KEYSTORE_B64` (the upload keystore, base64), `TROVE_ANDROID_UPLOAD_STORE_PASSWORD`, `TROVE_ANDROID_UPLOAD_KEY_ALIAS`, `TROVE_ANDROID_UPLOAD_KEY_PASSWORD`
 - `TROVE_PLAY_SERVICE_ACCOUNT_JSON` — a service account with release access to `com.adestudios.trove`
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `STAGING_SUPABASE_URL`, `STAGING_SUPABASE_ANON_KEY` for `backend: staging`
+
+### Device tests: shards and affected flows
+
+`device-tests.yml` builds the app once per platform, passes it on as an encrypted artifact (`tools/app_bundle.sh`; this repository is public), then runs a matrix of shard jobs per platform, each on its own simulator or emulator and its own pool account. One report and one pull request comment cover all shards.
+
+- **Which flows** (`flows` input). `affected` (the default) maps the pull request's changed files to flows with `tools/flow_map.tsv` (path glob, platform, flows; the first matching row wins). Shared code (sign-in, navigation, design system, project files, `flows/`), and any file no row names, run every flow. A change under `android/` never starts the iPhone run, and one under `Munch/` never starts the Android run. `all` forces the full suite; flow keys such as `plates,filters` run just those. The log names globs, flows and counts, never a changed file. Without a `pr_number`, `affected` means every flow.
+- **Prerequisites.** Flows leave their state in the app and the account for the next one. `tools/flow_info.tsv` lists what each needs (sign-in, the imported recipe, its meal plan row) and how long it takes. A shard runs the prerequisites of the flows it owns first, as setup, and reports only the flows it owns; a failed setup flow is reported as failed.
+- **Shards.** `tools/plan_flows.py` splits the selected flows across up to 3 shards, balanced by the estimated seconds including the setup each shard repeats, and adds a shard only when it saves two minutes. Edit the seconds in `flow_info.tsv` when flows change.
+- **Lanes.** Concurrency group `trove-device-tests-lane-1` or `-lane-2`, so two pull requests run at once. With the pool empty or incomplete for the lane, the run uses the single account and one shard per platform, and a platform's jobs queue behind other runs' (`trove-device-tests-single-<platform>`).
 
 ## Guard rails
 
