@@ -222,8 +222,9 @@ jobs:
         run: xcodebuild -version
 
       # Manual signing (local lane, Nov 3): trove-testflight's App Manager key can't use
-      # cloud-managed signing, so when the distribution certificate and the two App Store
-      # profiles are stored here, both archive and export sign with them. This runs before
+      # cloud-managed signing, so when the distribution certificate and the App Store
+      # profiles are stored here (app, share extension and, when stored, the notification
+      # service extension), both archive and export sign with them. This runs before
       # Archive so a fresh runner already has an identity: automatic signing there makes
       # Xcode mint a new Apple Development certificate every run, which hit Apple's
       # certificate cap (Dec 2). Without the secrets, both steps fall back to automatic.
@@ -234,6 +235,10 @@ jobs:
           CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           PROFILE_APP: ${{ secrets.IOS_PROFILE_APP_BASE64 }}
           PROFILE_SHARE: ${{ secrets.IOS_PROFILE_SHARE_BASE64 }}
+          # TroveNotificationService (ade-studios.Munch-RKCK.notifications, trove-app #626).
+          # Optional: a build without that extension doesn't need it, and a build with it
+          # and no profile fails at Archive naming the target.
+          PROFILE_NOTIF: ${{ secrets.IOS_PROFILE_NOTIFICATIONS_BASE64 }}
         run: |
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$PROFILE_APP" ] || [ -z "$PROFILE_SHARE" ]; then
             echo "No manual signing secrets; archive and export use automatic signing."
@@ -252,7 +257,9 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           dir="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$dir"
-          for kind in APP SHARE; do
+          kinds="APP SHARE"
+          if [ -n "$PROFILE_NOTIF" ]; then kinds="$kinds NOTIF"; else echo "No notification service profile stored."; fi
+          for kind in $kinds; do
             var="PROFILE_$kind"
             file="$RUNNER_TEMP/private/$kind.mobileprovision"
             printf '%s' "${!var}" | base64 --decode > "$file"
@@ -275,11 +282,12 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           if [ "$MANUAL" = true ]; then
-            # Command-line build settings reach every target, so the two profiles go in an
-            # xcconfig keyed by target name: the app target gets $APP_PROFILE and the share
-            # extension $SHARE_PROFILE. Other targets (Swift packages) resolve to no profile.
-            # If trove-app renames either target, its profile resolves empty and Archive
-            # fails with a missing-profile error naming that target.
+            # Command-line build settings reach every target, so the profiles go in an
+            # xcconfig keyed by target name: the app target gets $APP_PROFILE, the share
+            # extension $SHARE_PROFILE and the notification service extension $NOTIF_PROFILE
+            # (empty when not stored). Other targets (Swift packages) resolve to no profile.
+            # If trove-app renames a target, its profile resolves empty and Archive fails
+            # with a missing-profile error naming that target.
             cfg="$RUNNER_TEMP/signing.xcconfig"
             {
               echo "CODE_SIGN_STYLE = Manual"
@@ -288,6 +296,7 @@ jobs:
               echo "DEVELOPMENT_TEAM = $TEAM_ID"
               echo "TROVE_PROFILE_Munch = $APP_PROFILE"
               echo "TROVE_PROFILE_MunchShareExtension = $SHARE_PROFILE"
+              echo "TROVE_PROFILE_TroveNotificationService = ${NOTIF_PROFILE:-}"
               echo 'PROVISIONING_PROFILE_SPECIFIER = $(TROVE_PROFILE_$(TARGET_NAME))'
             } > "$cfg"
             echo "Archive signs manually with the stored distribution certificate and profiles."
@@ -315,6 +324,30 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             archive
 
+      # App Store Connect rejects an upload whose extensions' CFBundleShortVersionString or
+      # CFBundleVersion differ from the app's. CURRENT_PROJECT_VERSION on the command line
+      # reaches every target; MARKETING_VERSION comes from the project, so check both.
+      - name: Check the extensions' version and build match the app
+        run: |
+          app="$(find "$RUNNER_TEMP/Munch.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
+          [ -n "$app" ] || { echo "The archive has no app."; exit 1; }
+          read_key() { /usr/libexec/PlistBuddy -c "Print $2" "$1/Info.plist"; }
+          want_v="$(read_key "$app" CFBundleShortVersionString)"
+          want_b="$(read_key "$app" CFBundleVersion)"
+          echo "App: version $want_v, build $want_b"
+          bad=0
+          for ext in "$app"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            v="$(read_key "$ext" CFBundleShortVersionString)"
+            b="$(read_key "$ext" CFBundleVersion)"
+            echo "$(basename "$ext"): version $v, build $b"
+            if [ "$v" != "$want_v" ] || [ "$b" != "$want_b" ]; then
+              echo "::error::$(basename "$ext") is $v ($b); the app is $want_v ($want_b)."
+              bad=1
+            fi
+          done
+          [ "$bad" = 0 ] || exit 1
+
       - name: Export a signed build
         env:
           MANUAL: ${{ steps.signing.outputs.manual }}
@@ -325,6 +358,7 @@ jobs:
             <key>provisioningProfiles</key><dict>
               <key>${APP_BUNDLE}</key><string>${APP_PROFILE}</string>
               <key>${SHARE_BUNDLE}</key><string>${SHARE_PROFILE}</string>
+              ${NOTIF_BUNDLE:+<key>${NOTIF_BUNDLE}</key><string>${NOTIF_PROFILE}</string>}
             </dict>"
           else
             signing="<key>signingStyle</key><string>automatic</string>"
