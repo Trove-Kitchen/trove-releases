@@ -13,10 +13,10 @@ name: Trove device tests
 # first (flow prerequisites: tools/flow_info.tsv). See tools/plan_flows.py.
 #
 # Accounts: a pool of six, TROVE_TEST_EMAIL_1..6 / TROVE_TEST_PASSWORD_1..6, in two lanes of three. A run takes
-# lane (pr_number % 2) + 1 (accounts 1-3 or 4-6), and the lane is its concurrency group, so two pull requests
-# can run at once, each shard on its own account. If the pool is empty or incomplete for the lane, the run
-# falls back to the single TROVE_TEST_EMAIL / TROVE_TEST_PASSWORD account and one shard per platform, and a
-# platform's jobs then queue behind other runs' jobs of that platform (the single account is shared).
+# lane (pr_number % 2) + 1 (accounts 1-3 or 4-6), each shard on its own account. If the pool is empty or
+# incomplete for the lane, the run falls back to the single TROVE_TEST_EMAIL / TROVE_TEST_PASSWORD account and
+# one shard per platform. Runs stay in the one global group `trove-device-tests` (see concurrency below) until
+# the pool exists; then it becomes one group per lane, so two pull requests can run at once.
 #
 # Environment trove-device-tests (no reviewer): the accounts above, SUPABASE_URL, SUPABASE_ANON_KEY and
 # RESOLVER_BASE_URL, all staging (tools/require_staging.sh refuses anything else), plus TROVE_RENDERS_AGE_KEY
@@ -62,10 +62,13 @@ on:
 env:
   SEED_PLAN_ROWS: ${{ inputs.long_plan || '0' }}
 
-# One run per lane at a time (an odd pull request number takes lane 2, anything else lane 1). The lane's three
-# accounts belong to this run until it ends; a newer pending run replaces an older pending one.
+# One run at a time, as before sharding: every run's accounts (the single one, or a lane's three) belong to it
+# until it ends, and a newer pending run replaces an older pending one. Workflow-level concurrency can't see
+# secrets, so it can't tell an empty pool from a full one. Once the pool secrets exist, replace the group with
+#   trove-device-tests-${{ (endsWith(inputs.pr_number, '1') || endsWith(inputs.pr_number, '3') || endsWith(inputs.pr_number, '5') || endsWith(inputs.pr_number, '7') || endsWith(inputs.pr_number, '9')) && 'lane-2' || 'lane-1' }}
+# so two pull requests (an odd and an even number) run at once, each on its own lane's accounts.
 concurrency:
-  group: trove-device-tests-${{ (endsWith(inputs.pr_number, '1') || endsWith(inputs.pr_number, '3') || endsWith(inputs.pr_number, '5') || endsWith(inputs.pr_number, '7') || endsWith(inputs.pr_number, '9')) && 'lane-2' || 'lane-1' }}
+  group: trove-device-tests
   cancel-in-progress: false
 
 permissions:
@@ -303,11 +306,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.android_matrix) }}
-    # With the pool, a shard's account is its own and nothing needs to wait. Without it, the one account is
-    # shared: Android jobs of different runs take turns.
-    concurrency:
-      group: ${{ needs.resolve.outputs.pool == 'true' && format('trove-device-tests-{0}-{1}-android-{2}', github.run_id, github.run_attempt, matrix.shard) || 'trove-device-tests-single-android' }}
-      cancel-in-progress: false
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -498,11 +496,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.ios_matrix) }}
-    # With the pool, a shard's account is its own and nothing needs to wait. Without it, the one account is
-    # shared: iPhone jobs of different runs take turns.
-    concurrency:
-      group: ${{ needs.resolve.outputs.pool == 'true' && format('trove-device-tests-{0}-{1}-ios-{2}', github.run_id, github.run_attempt, matrix.shard) || 'trove-device-tests-single-ios' }}
-      cancel-in-progress: false
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
