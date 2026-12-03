@@ -50,48 +50,12 @@ need() { [ -n "${!1:-}" ] || fail "Input $2 is required for task $task."; }
 valid_key() { [[ "$1" =~ ^[A-Za-z0-9]{6,80}$ ]] || fail "$2 doesn't look like a Zoho key."; }
 valid_email() { [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || fail "$2 is not a single email address."; }
 
-# Serves the one HTML file from the checked-out trove-app source on a short-lived
-# public URL, because Zoho only accepts campaign content as a URL it fetches itself.
-# Sets CONTENT_URL. Stops in cleanup.
-serve_content() {
-  if [ -n "${CONTENT_URL_INPUT:-}" ]; then
-    [[ "$CONTENT_URL_INPUT" =~ ^https:// ]] || fail "content_url must be https."
-    CONTENT_URL="$CONTENT_URL_INPUT"; return
-  fi
-  need SOURCE_DIR "path (or content_url)"
-  need HTML_PATH path
-  [[ "$HTML_PATH" =~ ^[A-Za-z0-9._/-]+\.html?$ && "$HTML_PATH" != *..* && "$HTML_PATH" != /* ]] \
-    || fail "path must be a relative .html file in trove-app."
-  [ -f "$SOURCE_DIR/$HTML_PATH" ] || fail "$HTML_PATH is not in trove-app at that ref."
-  local www="$RUNNER_TEMP/zoho-www"
-  rm -rf "$www"; mkdir -p "$www"
-  cp "$SOURCE_DIR/$HTML_PATH" "$www/email.html"
-  # The email's images must already be public (absolute URLs); only this one file is served.
-  python3 -m http.server 8765 --bind 127.0.0.1 --directory "$www" >/dev/null 2>&1 &
-  echo $! > "$RUNNER_TEMP/zoho-http.pid"
-  curl -sSL -o "$RUNNER_TEMP/cloudflared" \
-    "https://github.com/cloudflare/cloudflared/releases/download/2025.11.1/cloudflared-linux-amd64"
-  chmod +x "$RUNNER_TEMP/cloudflared"
-  "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:8765 \
-    > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
-  echo $! > "$RUNNER_TEMP/zoho-tunnel.pid"
-  local base=""
-  for _ in $(seq 1 30); do
-    base="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)"
-    [ -n "$base" ] && break; sleep 2
-  done
-  [ -n "$base" ] || fail "The temporary tunnel for the email HTML didn't start."
-  sleep 3
-  CONTENT_URL="$base/email.html"
+# Zoho only accepts campaign content as a URL it fetches itself, so the HTML and its
+# images must already be published at a public https URL (e.g. on the Trove web app).
+check_content_url() {
+  need CONTENT_URL content_url
+  [[ "$CONTENT_URL" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~%/+-]*)?$ ]] || fail "content_url must be a plain https URL."
 }
-
-cleanup() {
-  for f in zoho-http.pid zoho-tunnel.pid; do
-    [ -f "$RUNNER_TEMP/$f" ] && kill "$(cat "$RUNNER_TEMP/$f")" 2>/dev/null || true
-  done
-  rm -rf "$RUNNER_TEMP/zoho-www" "$RUNNER_TEMP/cloudflared" "$RUNNER_TEMP/cloudflared.log" "$RUNNER_TEMP"/zoho-*.pid
-}
-trap cleanup EXIT
 
 # create_campaign NAME SUBJECT LISTKEY  -> prints the campaign key
 create_campaign() {
@@ -99,7 +63,9 @@ create_campaign() {
   need FROM_EMAIL from_email; valid_email "$FROM_EMAIL" from_email
   need FROM_NAME from_name
   valid_key "$listkey" list_key
-  serve_content
+  check_content_url
+  local extra=()
+  [ -z "${TOPIC_ID:-}" ] || extra=(--data-urlencode "topicId=$TOPIC_ID")
   ld="$(jq -nc --arg k "$listkey" '{($k): []}')"
   out="$(api POST createCampaign \
     --data-urlencode resfmt=JSON \
@@ -108,7 +74,8 @@ create_campaign() {
     --data-urlencode "from_name=$FROM_NAME" \
     --data-urlencode "subject=$subject" \
     --data-urlencode "content_url=$CONTENT_URL" \
-    --data-urlencode "list_details=$ld")"
+    --data-urlencode "list_details=$ld" \
+    "${extra[@]}")"
   jq -r '.campaignKey // empty' <<<"$out"
 }
 
@@ -132,6 +99,7 @@ case "$task" in
     # Zoho's v1.1 API has no "send test email" call. A test is a throwaway campaign,
     # sent to a dedicated test list that must contain nobody but the given address.
     need CAMPAIGN_NAME campaign_name; need SUBJECT subject
+    check_content_url
     need TEST_EMAIL test_email; valid_email "$TEST_EMAIL" test_email
     need TEST_LIST_KEY test_list_key; valid_key "$TEST_LIST_KEY" test_list_key
     [ "${TEST_LIST_KEY}" != "${LIST_KEY:-}" ] || fail "test_list_key must not be the audience list."
@@ -152,6 +120,7 @@ case "$task" in
     [ -n "$key" ] || fail "Zoho created no test campaign key."
     api POST sendcampaign --data-urlencode resfmt=JSON --data-urlencode "campaignkey=$key" >/dev/null
     echo "Test campaign $key sent to the single address given. The audience list was not touched."
+    echo "Note: if the test list is double opt-in, Zoho may hold the address as unconfirmed and the test won't arrive until it is confirmed. Use a single opt-in list for tests."
     ;;
 
   send)

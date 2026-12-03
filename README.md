@@ -28,7 +28,7 @@ Being public costs nothing here because there is no source and no readable secre
 | **Trove web tests** (`web-tests.yml`) | Linux | none | The web site's design tokens are current and pass contrast, its unit tests pass, it builds on fixture data, and its Playwright e2e tests pass in Chromium |
 | **Trove video resolver container** (`resolver-container.yml`) | Linux | none | The resolver's production image builds, starts offline, and passes its mocked API and extraction tests with no network |
 | **Trove checks on a schedule** (`check-schedule.yml`) | Linux | none | Every 15 minutes, dispatches the web tests and the video resolver container for trove-app heads that changed their paths and haven't been checked |
-| **Trove Zoho Campaigns** (`zoho-campaigns.yml`) | Linux | none; `trove-public` for `send` | Lists Zoho Campaigns mailing lists, drafts a campaign from a trove-app HTML file, tests it to one address, and sends it after Samuel approves |
+| **Trove Zoho Campaigns** (`zoho-campaigns.yml`) | Linux | none; `trove-public` for `send` | Lists Zoho Campaigns mailing lists, drafts a campaign from a public URL, tests it to one address, and sends it after Samuel approves |
 | **Trove device tests** (`device-tests.yml`) | Linux + macOS | `trove-device-tests` | trove-app's Maestro flows pass on an Android emulator and an iPhone simulator against trove-staging; recordings go to trove-renders |
 | **Trove web flows** (`web-flows.yml`) | Linux | `trove-device-tests` | trove-app's Playwright flows pass in Chromium (phone and desktop) against trove-staging; videos go to trove-renders |
 | **Trove Android** (`android-play.yml`) | Linux | `trove-android` for the release job | `bundleRelease` builds and meets Play's 16 KB page rule; signs and sends to the Play **internal** track when `dry_run` is off |
@@ -74,11 +74,11 @@ Example: `gh workflow run db-ops.yml -R Trove-Kitchen/trove-releases -f target=p
 | `task` | What it does |
 | --- | --- |
 | `lists` | Prints mailing list names and keys. No contacts. |
-| `draft` | Creates a draft campaign from `path` at `ref` in trove-app (or a public `content_url`), with `campaign_name`, `subject`, `from_name`, `from_email`, addressed to `list_key`. Prints the campaign key. Sends nothing. |
-| `test` | Zoho has no test-send call, so this mails a throwaway `[TEST]` campaign to `test_list_key`, after adding `test_email` and refusing if anyone else is on that list. Use a list made only for this. |
+| `draft` | Creates a draft campaign from `content_url` (required, https), with `campaign_name`, `subject`, `from_name`, `from_email`, addressed to `list_key`, plus optional `topic_id`. Prints the campaign key. Sends nothing. |
+| `test` | Zoho has no test-send call, so this mails a throwaway `[TEST]` campaign to `test_list_key`, after adding `test_email` and refusing if anyone else is on that list. Use a single opt-in list made only for this: on a double opt-in list the address may sit unconfirmed and get nothing. |
 | `send` | Sends the draft `campaign_key` (must still be a draft and attached to `list_key`). Runs in the **`trove-public`** environment: configure Samuel as required reviewer there, so nothing reaches real subscribers without his approval. |
 
-Campaign content must be a URL Zoho fetches, so `draft` and `test` serve the one HTML file on a short-lived Cloudflare quick tunnel while the campaign is created. Images in the HTML must already be public absolute URLs.
+Zoho only takes campaign content as a URL it fetches, so **publish the email HTML and its images at a public https URL first** (on the Trove web app, e.g. `https://usetrove.tech/email/<slug>/index.html`). This workflow reads no trove-app source. **Run `lists` first** to get the list keys and prove the credentials.
 
 ### Nothing from trove-app is printed here
 
