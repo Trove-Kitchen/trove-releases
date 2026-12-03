@@ -38,9 +38,10 @@ api() {
   local code status
   code="$(jq -r '.code // empty' <<<"$out")"
   status="$(jq -r '.status // empty' <<<"$out")"
-  # Success is code 0 or 200 or status "success"; anything else is an error.
+  # Success is code 0 or 200 or status "success". Anything else, including a reply
+  # with neither a code nor a status, is an error.
   case "$code:$status" in
-    0:*|200:*|*:success|"":"") ;;
+    0:*|200:*|*:success) ;;
     *) fail "$ep returned code ${code:-?}: $(jq -r '.message // .status // "no message"' <<<"$out" | cut -c1-300)" ;;
   esac
   printf '%s' "$out"
@@ -129,7 +130,8 @@ case "$task" in
     det="$(api GET campaigndetails -G --data-urlencode resfmt=JSON --data-urlencode "campaignkey=$CAMPAIGN_KEY")"
     st="$(jq -r '(.["campaign-details"] // .campaign_details // .) | (.campaign_status // empty)' <<<"$det" | head -1)"
     echo "Campaign status before send: ${st:-unknown}"
-    [ -z "$st" ] || [ "${st,,}" = draft ] || fail "Campaign is '$st', not Draft. Refusing to send."
+    [ -n "$st" ] || fail "Zoho didn't report the campaign's status. Refusing to send."
+    [ "${st,,}" = draft ] || fail "Campaign is '$st', not Draft. Refusing to send."
     # sendcampaign takes only the campaign key: the audience was fixed when the draft was created.
     # Require the stated list to be among those attached, so the approver sees what will happen.
     attached="$(jq -r '[.. | objects | select(has("listkey")) | .listkey] | join(" ")' <<<"$det")"
