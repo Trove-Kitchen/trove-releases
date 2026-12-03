@@ -28,6 +28,7 @@ Being public costs nothing here because there is no source and no readable secre
 | **Trove web tests** (`web-tests.yml`) | Linux | none | The web site's design tokens are current and pass contrast, its unit tests pass, it builds on fixture data, and its Playwright e2e tests pass in Chromium |
 | **Trove video resolver container** (`resolver-container.yml`) | Linux | none | The resolver's production image builds, starts offline, and passes its mocked API and extraction tests with no network |
 | **Trove checks on a schedule** (`check-schedule.yml`) | Linux | none | Every 15 minutes, dispatches the web tests and the video resolver container for trove-app heads that changed their paths and haven't been checked |
+| **Trove Zoho Campaigns** (`zoho-campaigns.yml`) | Linux | none; `trove-public` for `send` | Lists Zoho Campaigns mailing lists, drafts a campaign from a trove-app HTML file, tests it to one address, and sends it after Samuel approves |
 | **Trove device tests** (`device-tests.yml`) | Linux + macOS | `trove-device-tests` | trove-app's Maestro flows pass on an Android emulator and an iPhone simulator against trove-staging; recordings go to trove-renders |
 | **Trove web flows** (`web-flows.yml`) | Linux | `trove-device-tests` | trove-app's Playwright flows pass in Chromium (phone and desktop) against trove-staging; videos go to trove-renders |
 | **Trove Android** (`android-play.yml`) | Linux | `trove-android` for the release job | `bundleRelease` builds and meets Play's 16 KB page rule; signs and sends to the Play **internal** track when `dry_run` is off |
@@ -65,6 +66,19 @@ The cloud lane holds no database credentials. To change the database it dispatch
 Each environment holds `TROVE_DB_URL` (the session pooler URL), `TROVE_SUPABASE_URL`, `TROVE_SUPABASE_SERVICE_ROLE_KEY` and, optionally, `TROVE_RESOLVER_BASE_URL` with `TROVE_RESOLVER_SERVICE_TOKEN` (the resolver's `/preview`-only service token, the same value as `RESOLVER_SERVICE_TOKEN` on that resolver) or `TROVE_RESOLVER_ACCESS_TOKEN` (a user session, which expires). mirror-covers needs one of them to replace expired Instagram/TikTok photos, because Instagram's oEmbed doesn't answer from GitHub's runners. The job checks they belong to the project the target names before it runs anything. The log shows the outcome, psql's `ERROR` lines and the repair's totals, never query results or recipe titles.
 
 Example: `gh workflow run db-ops.yml -R Trove-Kitchen/trove-releases -f target=production -f task=content -f path=docs/content/featured-collections/<name>.sql -f apply=true`
+
+### Trove Zoho Campaigns
+
+**Actions → Trove Zoho Campaigns → Run workflow.** Zoho US data center. Repository secrets `TROVE_ZOHO_CAMPAIGNS_CLIENT_ID`, `TROVE_ZOHO_CAMPAIGNS_CLIENT_SECRET`, `TROVE_ZOHO_CAMPAIGNS_REFRESH_TOKEN` (scopes `ZohoCampaigns.campaign.ALL`, `ZohoCampaigns.contact.ALL`). The access token is masked and never printed.
+
+| `task` | What it does |
+| --- | --- |
+| `lists` | Prints mailing list names and keys. No contacts. |
+| `draft` | Creates a draft campaign from `path` at `ref` in trove-app (or a public `content_url`), with `campaign_name`, `subject`, `from_name`, `from_email`, addressed to `list_key`. Prints the campaign key. Sends nothing. |
+| `test` | Zoho has no test-send call, so this mails a throwaway `[TEST]` campaign to `test_list_key`, after adding `test_email` and refusing if anyone else is on that list. Use a list made only for this. |
+| `send` | Sends the draft `campaign_key` (must still be a draft and attached to `list_key`). Runs in the **`trove-public`** environment: configure Samuel as required reviewer there, so nothing reaches real subscribers without his approval. |
+
+Campaign content must be a URL Zoho fetches, so `draft` and `test` serve the one HTML file on a short-lived Cloudflare quick tunnel while the campaign is created. Images in the HTML must already be public absolute URLs.
 
 ### Nothing from trove-app is printed here
 

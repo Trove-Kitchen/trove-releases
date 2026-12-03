@@ -1,0 +1,167 @@
+name: Trove Zoho Campaigns
+
+# Lets the cloud lane use Zoho Campaigns (US data center, campaigns.zoho.com) without
+# holding any Zoho credential. The credentials are repository secrets:
+# TROVE_ZOHO_CAMPAIGNS_CLIENT_ID, TROVE_ZOHO_CAMPAIGNS_CLIENT_SECRET and
+# TROVE_ZOHO_CAMPAIGNS_REFRESH_TOKEN (scopes ZohoCampaigns.campaign.ALL and
+# ZohoCampaigns.contact.ALL). The job exchanges the refresh token for an access token,
+# masks it, and never prints it.
+#
+# task: lists  -> prints mailing list names and keys. No contacts are read.
+#       draft  -> creates a DRAFT campaign from an HTML file in trove-app (path at ref),
+#                 addressed to `list_key`; prints the campaign key. Sends nothing.
+#       test   -> sends a throwaway "[TEST]" copy to `test_email` only (see below).
+#       send   -> sends a draft campaign to its audience. Runs in the `trove-public`
+#                 environment, whose required reviewer (Samuel) must approve first.
+#                 Nothing reaches real subscribers without that approval.
+#
+# Notes on Zoho's API v1.1:
+# - It has no "send test email" call. `test` subscribes `test_email` to `test_list_key`,
+#   refuses to go on if anyone else is on that list, creates a "[TEST]" campaign for
+#   that list and sends it. Use a list made for this; never the audience list.
+# - Campaign content can only be given as a URL Zoho fetches. For `draft` and `test`
+#   the runner serves the one HTML file on a short-lived Cloudflare quick tunnel while
+#   the campaign is created, then stops it. Or pass a public `content_url` instead.
+# - sendcampaign takes only the campaign key; the audience is fixed when the draft is
+#   created. `send` therefore needs the same `list_key` the draft used and refuses if
+#   the campaign isn't a draft or isn't attached to that list.
+# - There is no documented update call, so `draft` always creates a new campaign.
+#
+# The log is public. It prints list names and keys, campaign keys and outcomes; never
+# the token, contacts or the email's HTML.
+
+run-name: 'Trove Zoho Campaigns: ${{ inputs.task }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to do
+        required: true
+        default: lists
+        type: choice
+        options: [lists, draft, test, send]
+      path:
+        description: 'draft/test: HTML file in trove-app, e.g. docs/email/launch.html'
+        required: false
+        type: string
+      ref:
+        description: 'draft/test: trove-app branch, tag or commit'
+        required: false
+        default: main
+        type: string
+      content_url:
+        description: 'draft/test: public https URL of the HTML instead of path'
+        required: false
+        type: string
+      campaign_name:
+        description: 'draft/test: campaign name'
+        required: false
+        type: string
+      subject:
+        description: 'draft/test: subject line'
+        required: false
+        type: string
+      from_name:
+        description: 'draft/test: sender name'
+        required: false
+        default: Trove
+        type: string
+      from_email:
+        description: 'draft/test: sender address (must be verified in Zoho)'
+        required: false
+        type: string
+      list_key:
+        description: 'draft: audience list key. send: the list the draft was addressed to'
+        required: false
+        type: string
+      campaign_key:
+        description: 'send: the draft campaign key'
+        required: false
+        type: string
+      test_email:
+        description: 'test: the one address that gets the test'
+        required: false
+        type: string
+      test_list_key:
+        description: 'test: a list holding only the test address'
+        required: false
+        type: string
+
+concurrency:
+  group: trove-zoho-campaigns
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    # lists, draft and test: no reviewer. test mails one address only.
+    if: inputs.task != 'send'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        if: (inputs.task == 'draft' || inputs.task == 'test') && inputs.content_url == ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      - id: source
+        if: (inputs.task == 'draft' || inputs.task == 'test') && inputs.content_url == ''
+        uses: ./.github/actions/fetch-source
+        with:
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.source-token.outputs.token }}
+
+      - name: Run ${{ inputs.task }}
+        env:
+          ZOHO_CLIENT_ID: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_CLIENT_ID }}
+          ZOHO_CLIENT_SECRET: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_CLIENT_SECRET }}
+          ZOHO_REFRESH_TOKEN: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_REFRESH_TOKEN }}
+          SOURCE_DIR: ${{ runner.temp }}/trove-source
+          HTML_PATH: ${{ inputs.path }}
+          CONTENT_URL_INPUT: ${{ inputs.content_url }}
+          CAMPAIGN_NAME: ${{ inputs.campaign_name }}
+          SUBJECT: ${{ inputs.subject }}
+          FROM_NAME: ${{ inputs.from_name }}
+          FROM_EMAIL: ${{ inputs.from_email }}
+          LIST_KEY: ${{ inputs.list_key }}
+          TEST_EMAIL: ${{ inputs.test_email }}
+          TEST_LIST_KEY: ${{ inputs.test_list_key }}
+          TASK: ${{ inputs.task }}
+        run: tools/zoho_campaigns.sh "$TASK"
+
+      - name: Remove private source
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/trove-source"
+
+  send:
+    # Reaches real subscribers: waits for the required reviewer on `trove-public`.
+    if: inputs.task == 'send'
+    runs-on: ubuntu-24.04
+    environment: trove-public
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Send the campaign
+        env:
+          ZOHO_CLIENT_ID: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_CLIENT_ID }}
+          ZOHO_CLIENT_SECRET: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_CLIENT_SECRET }}
+          ZOHO_REFRESH_TOKEN: ${{ secrets.TROVE_ZOHO_CAMPAIGNS_REFRESH_TOKEN }}
+          CAMPAIGN_KEY: ${{ inputs.campaign_key }}
+          LIST_KEY: ${{ inputs.list_key }}
+        run: tools/zoho_campaigns.sh send
