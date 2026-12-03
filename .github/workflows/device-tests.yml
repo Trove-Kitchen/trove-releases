@@ -1,21 +1,32 @@
 name: Trove device tests
 
-# trove-app's Maestro flows (flows/) on an Android emulator and an iPhone
-# simulator, against trove-staging, signed in as the staging test account:
-# sign in, import a recipe from a link, save it to a collection, view it,
-# add it to the meal plan. Each flow records itself.
+# trove-app's Maestro flows on Android emulators and iPhone simulators, against trove-staging, signed in as
+# staging test accounts: sign in, import a recipe from a link, save it to a collection, view it, add it to the
+# meal plan, and more. Each flow records itself.
 #
-# Environment trove-device-tests (no reviewer): TROVE_TEST_EMAIL,
-# TROVE_TEST_PASSWORD, SUPABASE_URL, SUPABASE_ANON_KEY and RESOLVER_BASE_URL,
-# all staging (tools/require_staging.sh refuses anything else), plus
-# TROVE_RENDERS_AGE_KEY for the publish job.
+# Shape of a run: resolve (commit, account pool, which flows, how to split them) -> one build per platform
+# (the app is encrypted and passed on as an artifact) -> a matrix of shard jobs per platform, each on its own
+# simulator or emulator and its own test account -> publish (one report and one pull request comment).
 #
-# This repository is public and trove-app is private. The test jobs print
-# only flow names and verdicts; everything else leaves the runner encrypted
-# to TROVE_RENDERS_AGE_RECIPIENT. The publish job runs no trove-app code:
-# it decrypts, commits reports and screenshots to the private
-# Trove-Kitchen/trove-renders (device-tests/), and attaches the encrypted
-# archives, which hold the recordings, to a trove-renders release.
+# Which flows: `flows` is "affected" (the pull request's changed files, mapped by tools/flow_map.tsv; shared
+# code runs everything), "all", or flow keys. A shard whose flows need the imported recipe signs in and imports
+# first (flow prerequisites: tools/flow_info.tsv). See tools/plan_flows.py.
+#
+# Accounts: a pool of six, TROVE_TEST_EMAIL_1..6 / TROVE_TEST_PASSWORD_1..6, in two lanes of three. A run takes
+# lane (pr_number % 2) + 1 (accounts 1-3 or 4-6), and the lane is its concurrency group, so two pull requests
+# can run at once, each shard on its own account. If the pool is empty or incomplete for the lane, the run
+# falls back to the single TROVE_TEST_EMAIL / TROVE_TEST_PASSWORD account and one shard per platform, and a
+# platform's jobs then queue behind other runs' jobs of that platform (the single account is shared).
+#
+# Environment trove-device-tests (no reviewer): the accounts above, SUPABASE_URL, SUPABASE_ANON_KEY and
+# RESOLVER_BASE_URL, all staging (tools/require_staging.sh refuses anything else), plus TROVE_RENDERS_AGE_KEY
+# for the publish job.
+#
+# This repository is public and trove-app is private. The jobs print only flow names, globs, counts and
+# verdicts; everything else leaves the runner encrypted: reports and recordings to TROVE_RENDERS_AGE_RECIPIENT,
+# the built app with a key only this run's jobs can derive (tools/app_bundle.sh). The publish job runs no
+# trove-app code: it decrypts, commits reports and screenshots to the private Trove-Kitchen/trove-renders
+# (device-tests/), and attaches the encrypted archives, which hold the recordings, to a trove-renders release.
 
 run-name: 'Trove device tests${{ inputs.pr_number && format('' of trove-app #{0}'', inputs.pr_number) || (!inputs.ref || inputs.ref == ''main'') && '' of main'' || '''' }}'
 
@@ -34,8 +45,13 @@ on:
         options: [both, android, ios]
         default: both
       pr_number:
-        description: trove-app pull request to post the screenshots on (optional)
+        description: trove-app pull request to post the screenshots on (optional; also picks the account lane)
         required: false
+        type: string
+      flows:
+        description: 'Which flows: affected (the pull request''s changed files), all, or flow keys such as plates,filters'
+        required: false
+        default: affected
         type: string
       long_plan:
         description: Give the test account this many planned meals before the run (0 = as is)
@@ -46,8 +62,10 @@ on:
 env:
   SEED_PLAN_ROWS: ${{ inputs.long_plan || '0' }}
 
+# One run per lane at a time (an odd pull request number takes lane 2, anything else lane 1). The lane's three
+# accounts belong to this run until it ends; a newer pending run replaces an older pending one.
 concurrency:
-  group: trove-device-tests
+  group: trove-device-tests-${{ (endsWith(inputs.pr_number, '1') || endsWith(inputs.pr_number, '3') || endsWith(inputs.pr_number, '5') || endsWith(inputs.pr_number, '7') || endsWith(inputs.pr_number, '9')) && 'lane-2' || 'lane-1' }}
   cancel-in-progress: false
 
 permissions:
@@ -55,11 +73,29 @@ permissions:
 
 jobs:
   resolve:
-    # One commit for both devices, so a push to the ref mid-run can't split the report.
+    # One commit for every job, so a push to the ref mid-run can't split the report; the account pool; and
+    # which flows run on which shard.
     runs-on: ubuntu-24.04
+    environment: trove-device-tests
+    timeout-minutes: 15
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
+      pool: ${{ steps.pool.outputs.pool }}
+      lane: ${{ steps.pool.outputs.lane }}
+      any: ${{ steps.plan.outputs.any }}
+      ios_count: ${{ steps.plan.outputs.ios_count }}
+      android_count: ${{ steps.plan.outputs.android_count }}
+      ios_matrix: ${{ steps.plan.outputs.ios_matrix }}
+      android_matrix: ${{ steps.plan.outputs.android_matrix }}
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      RESOLVER_BASE_URL: ${{ secrets.RESOLVER_BASE_URL }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
       - name: Mint a read-only token for the source
         id: source-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
@@ -69,6 +105,7 @@ jobs:
           owner: Trove-Kitchen
           repositories: trove-app
           permission-contents: read
+
       - id: sha
         env:
           TOKEN: ${{ steps.source-token.outputs.token }}
@@ -86,15 +123,102 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "trove-app $sha"
 
-  android:
+      # The account pool. Lane (pr_number % 2) + 1 owns three accounts; if any of their secrets is empty the
+      # run uses the single account and one shard per platform. Only secret names are printed.
+      - name: Choose the accounts
+        id: pool
+        env:
+          TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
+          TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
+          TROVE_TEST_EMAIL_1: ${{ secrets.TROVE_TEST_EMAIL_1 }}
+          TROVE_TEST_PASSWORD_1: ${{ secrets.TROVE_TEST_PASSWORD_1 }}
+          TROVE_TEST_EMAIL_2: ${{ secrets.TROVE_TEST_EMAIL_2 }}
+          TROVE_TEST_PASSWORD_2: ${{ secrets.TROVE_TEST_PASSWORD_2 }}
+          TROVE_TEST_EMAIL_3: ${{ secrets.TROVE_TEST_EMAIL_3 }}
+          TROVE_TEST_PASSWORD_3: ${{ secrets.TROVE_TEST_PASSWORD_3 }}
+          TROVE_TEST_EMAIL_4: ${{ secrets.TROVE_TEST_EMAIL_4 }}
+          TROVE_TEST_PASSWORD_4: ${{ secrets.TROVE_TEST_PASSWORD_4 }}
+          TROVE_TEST_EMAIL_5: ${{ secrets.TROVE_TEST_EMAIL_5 }}
+          TROVE_TEST_PASSWORD_5: ${{ secrets.TROVE_TEST_PASSWORD_5 }}
+          TROVE_TEST_EMAIL_6: ${{ secrets.TROVE_TEST_EMAIL_6 }}
+          TROVE_TEST_PASSWORD_6: ${{ secrets.TROVE_TEST_PASSWORD_6 }}
+        run: |
+          pr="$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")"
+          [[ -z "$pr" || "$pr" =~ ^[0-9]{1,6}$ ]] || { echo "pr_number must be a number"; exit 1; }
+          lane=$(( 10#${pr:-0} % 2 + 1 ))
+          first=$(( (lane - 1) * 3 + 1 ))
+          accounts="$first $((first + 1)) $((first + 2))"
+          missing=()
+          for i in $accounts; do
+            for kind in EMAIL PASSWORD; do v="TROVE_TEST_${kind}_$i"; [ -n "${!v:-}" ] || missing+=("$v"); done
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "pool=true" >> "$GITHUB_OUTPUT"
+            echo "Account pool: lane $lane, accounts $accounts"
+            tools/require_staging.sh --pool "$accounts"
+          else
+            echo "pool=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The account pool is not complete for lane $lane (empty: ${missing[*]}); using the single account and one shard per platform."
+            tools/require_staging.sh
+          fi
+          echo "lane=$lane" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a token that can only read the pull request's base
+        id: pr-token
+        if: inputs.pr_number != '' && (inputs.flows == '' || inputs.flows == 'affected')
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-pull-requests: read
+
+      - name: Read the pull request's base commit
+        id: base
+        if: steps.pr-token.outcome == 'success'
+        env:
+          TROVE_CI_PR_TOKEN: ${{ steps.pr-token.outputs.token }}
+        run: python3 -I -S -B tools/changed_files.py base "$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")"
+
+      # Counts only. The file names stay in $RUNNER_TEMP/plan and are matched to globs in memory.
+      - name: Read trove-app's flows and the pull request's changed files
+        env:
+          TROVE_CI_TOKEN: ${{ steps.source-token.outputs.token }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          if [ "$(jq -r '.inputs.flows // "affected"' "$GITHUB_EVENT_PATH")" = affected ] && [ -n "$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")" ]; then
+            python3 -I -S -B tools/changed_files.py files "$BASE" "$SHA" "$RUNNER_TEMP/plan"
+          else
+            python3 -I -S -B tools/changed_files.py files "" "$SHA" "$RUNNER_TEMP/plan"
+            rm -f "$RUNNER_TEMP/plan/changed.txt"
+          fi
+
+      - name: Plan the flows and the shards
+        id: plan
+        env:
+          POOL: ${{ steps.pool.outputs.pool }}
+          LANE: ${{ steps.pool.outputs.lane }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          flows="$(jq -r '.inputs.flows // "affected"' "$GITHUB_EVENT_PATH")"
+          [[ "$flows" =~ ^[A-Za-z0-9,\ -]{0,200}$ ]] || { echo "flows must be affected, all or flow keys"; exit 1; }
+          python3 -I tools/plan_flows.py --flows "${flows:-affected}" --platforms "$PLATFORMS" \
+            --available "$RUNNER_TEMP/plan/flows.txt" --changed "$RUNNER_TEMP/plan/changed.txt" \
+            --pool "$POOL" --lane "$LANE"
+
+      - name: Remove the plan files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/plan"
+
+  android-build:
     needs: resolve
-    if: inputs.platforms != 'ios'
+    if: needs.resolve.outputs.android_count != '0'
     runs-on: ubuntu-24.04
     environment: trove-device-tests
-    timeout-minutes: 90
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-      sealed: ${{ steps.seal.outputs.sealed }}
+    timeout-minutes: 45
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -105,10 +229,7 @@ jobs:
           persist-credentials: false
 
       - name: Require staging
-        env:
-          TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
-          TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
-        run: tools/require_staging.sh
+        run: tools/require_staging.sh --no-account
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -119,13 +240,6 @@ jobs:
         with:
           gradle-version: '8.11.1'
           cache-disabled: true
-
-      - name: Install age and Maestro
-        run: |
-          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq age > /dev/null
-          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.10.0/maestro.zip
-          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
 
       - name: Mint a read-only token for the source
         id: source-token
@@ -165,6 +279,91 @@ jobs:
           echo "The debug build failed; run Trove Android unit tests for the errors."
           exit 1
 
+      - name: Encrypt the app for the shards
+        env:
+          BUNDLE_SECRET: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+        run: tools/app_bundle.sh seal "$RUNNER_TEMP/trove-source/android/app/build/outputs/apk/debug/app-debug.apk" "$RUNNER_TEMP/app-android.enc"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-android
+          path: ${{ runner.temp }}/app-android.enc
+          retention-days: 1
+
+      - name: Remove private source, logs and the app
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/app-android.enc"
+
+  android:
+    needs: [resolve, android-build]
+    if: needs.resolve.outputs.android_count != '0'
+    runs-on: ubuntu-24.04
+    environment: trove-device-tests
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.android_matrix) }}
+    # With the pool, a shard's account is its own and nothing needs to wait. Without it, the one account is
+    # shared: Android jobs of different runs take turns.
+    concurrency:
+      group: ${{ needs.resolve.outputs.pool == 'true' && format('trove-device-tests-{0}-{1}-android-{2}', github.run_id, github.run_attempt, matrix.shard) || 'trove-device-tests-single-android' }}
+      cancel-in-progress: false
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      RESOLVER_BASE_URL: ${{ secrets.RESOLVER_BASE_URL }}
+      TROVE_TEST_EMAIL: ${{ matrix.account != 0 && secrets[format('TROVE_TEST_EMAIL_{0}', matrix.account)] || secrets.TROVE_TEST_EMAIL }}
+      TROVE_TEST_PASSWORD: ${{ matrix.account != 0 && secrets[format('TROVE_TEST_PASSWORD_{0}', matrix.account)] || secrets.TROVE_TEST_PASSWORD }}
+      FLOWS: ${{ matrix.flows }}
+      SETUP_FLOWS: ${{ matrix.setup }}
+      SHARD: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Require staging
+        run: tools/require_staging.sh
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install age and Maestro
+        run: |
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq age > /dev/null
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.10.0/maestro.zip
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      # The flows and their helper files come from the source; the app comes from the build job.
+      - id: source
+        uses: ./.github/actions/fetch-source
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ steps.source-token.outputs.token }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: app-android
+          path: ${{ runner.temp }}/app-enc
+
+      - name: Decrypt the app
+        env:
+          BUNDLE_SECRET: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+        run: tools/app_bundle.sh open "$RUNNER_TEMP/app-enc/app-android.enc" "$RUNNER_TEMP/app"
+
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
@@ -173,9 +372,6 @@ jobs:
 
       - name: Run the flows on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        env:
-          TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
-          TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
         with:
           api-level: 34
           arch: x86_64
@@ -183,37 +379,34 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: tools/run_flows.sh android "$RUNNER_TEMP/trove-source/android/app/build/outputs/apk/debug/app-debug.apk"
+          script: tools/run_flows.sh android "$RUNNER_TEMP/app/app-debug.apk"
 
       - name: Seal the report
         id: seal
         env:
           TROVE_RENDERS_AGE_RECIPIENT: ${{ vars.TROVE_RENDERS_AGE_RECIPIENT }}
-        run: python3 -I tools/renders.py seal android "$RUNNER_TEMP/flows-out/android"
+        run: python3 -I tools/renders.py seal android "$RUNNER_TEMP/flows-out/android" "$SHARD"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sealed-android
-          path: ${{ runner.temp }}/sealed/android.*
+          name: sealed-android${{ matrix.label && format('-{0}', matrix.label) || '' }}
+          path: ${{ runner.temp }}/sealed/android*
           if-no-files-found: ignore
           retention-days: 3
 
       - name: Fail if a flow failed
-        run: python3 -I tools/renders.py verdict android
+        run: python3 -I tools/renders.py verdict android "$SHARD"
 
       - name: Remove private source, logs, products and recordings
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/flows-out"
+        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/flows-out" "$RUNNER_TEMP/flows-setup" "$RUNNER_TEMP/app" "$RUNNER_TEMP/app-enc"
 
-  ios:
+  ios-build:
     needs: resolve
-    if: inputs.platforms != 'android'
+    if: needs.resolve.outputs.ios_count != '0'
     runs-on: macos-15
     environment: trove-device-tests
-    timeout-minutes: 90
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-      sealed: ${{ steps.seal.outputs.sealed }}
+    timeout-minutes: 45
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -224,22 +417,12 @@ jobs:
           persist-credentials: false
 
       - name: Require staging
-        env:
-          TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
-          TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
-        run: tools/require_staging.sh
+        run: tools/require_staging.sh --no-account
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Install age and Maestro
-        run: |
-          brew install age > /dev/null
-          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.10.0/maestro.zip
-          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
 
       - name: Mint a read-only token for the source
         id: source-token
@@ -288,12 +471,103 @@ jobs:
             || { echo "The simulator build failed; run Trove iOS compile for the errors."; exit 1; }
           echo "build passed"
 
-      - name: Run the flows on a simulator
+      - name: Encrypt the app for the shards
         env:
-          TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
-          TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
+          BUNDLE_SECRET: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
         run: |
           app="$(find "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$app" ] || { echo "The build left no app"; exit 1; }
+          tools/app_bundle.sh seal "$app" "$RUNNER_TEMP/app-ios.enc"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-ios
+          path: ${{ runner.temp }}/app-ios.enc
+          retention-days: 1
+
+      - name: Remove private source, logs and the app
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/derived" "$RUNNER_TEMP/app-ios.enc"
+
+  ios:
+    needs: [resolve, ios-build]
+    if: needs.resolve.outputs.ios_count != '0'
+    runs-on: macos-15
+    environment: trove-device-tests
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.ios_matrix) }}
+    # With the pool, a shard's account is its own and nothing needs to wait. Without it, the one account is
+    # shared: iPhone jobs of different runs take turns.
+    concurrency:
+      group: ${{ needs.resolve.outputs.pool == 'true' && format('trove-device-tests-{0}-{1}-ios-{2}', github.run_id, github.run_attempt, matrix.shard) || 'trove-device-tests-single-ios' }}
+      cancel-in-progress: false
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      RESOLVER_BASE_URL: ${{ secrets.RESOLVER_BASE_URL }}
+      TROVE_TEST_EMAIL: ${{ matrix.account != 0 && secrets[format('TROVE_TEST_EMAIL_{0}', matrix.account)] || secrets.TROVE_TEST_EMAIL }}
+      TROVE_TEST_PASSWORD: ${{ matrix.account != 0 && secrets[format('TROVE_TEST_PASSWORD_{0}', matrix.account)] || secrets.TROVE_TEST_PASSWORD }}
+      FLOWS: ${{ matrix.flows }}
+      SETUP_FLOWS: ${{ matrix.setup }}
+      SHARD: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Require staging
+        run: tools/require_staging.sh
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install age and Maestro
+        run: |
+          brew install age > /dev/null
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.10.0/maestro.zip
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      # The flows and their helper files come from the source; the app comes from the build job.
+      - id: source
+        uses: ./.github/actions/fetch-source
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ steps.source-token.outputs.token }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: app-ios
+          path: ${{ runner.temp }}/app-enc
+
+      - name: Decrypt the app
+        env:
+          BUNDLE_SECRET: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+        run: tools/app_bundle.sh open "$RUNNER_TEMP/app-enc/app-ios.enc" "$RUNNER_TEMP/app"
+
+      - name: Use Xcode 26
+        run: |
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$xc" ] || { echo "No Xcode 26 on this runner"; exit 1; }
+          sudo xcode-select -s "$xc/Contents/Developer"
+
+      - name: Run the flows on a simulator
+        run: |
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -1)"
           udid="$(xcrun simctl create trove-flows 'iPhone 16 Pro')"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b > /dev/null
@@ -305,26 +579,27 @@ jobs:
         id: seal
         env:
           TROVE_RENDERS_AGE_RECIPIENT: ${{ vars.TROVE_RENDERS_AGE_RECIPIENT }}
-        run: python3 -I tools/renders.py seal ios "$RUNNER_TEMP/flows-out/ios"
+        run: python3 -I tools/renders.py seal ios "$RUNNER_TEMP/flows-out/ios" "$SHARD"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sealed-ios
-          path: ${{ runner.temp }}/sealed/ios.*
+          name: sealed-ios${{ matrix.label && format('-{0}', matrix.label) || '' }}
+          path: ${{ runner.temp }}/sealed/ios*
           if-no-files-found: ignore
           retention-days: 3
 
       - name: Fail if a flow failed
-        run: python3 -I tools/renders.py verdict ios
+        run: python3 -I tools/renders.py verdict ios "$SHARD"
 
       - name: Remove private source, logs, products and recordings
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/flows-out" "$RUNNER_TEMP/derived"
+        run: rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/private" "$RUNNER_TEMP/flows-out" "$RUNNER_TEMP/flows-setup" "$RUNNER_TEMP/app" "$RUNNER_TEMP/app-enc"
 
   publish:
-    # Publishes whatever was sealed, even when a device job then failed its verdict.
-    needs: [resolve, android, ios]
-    if: ${{ !cancelled() && (needs.android.outputs.sealed == 'true' || needs.ios.outputs.sealed == 'true') }}
+    # Publishes whatever was sealed, even when a device job then failed its verdict: one report and one pull
+    # request comment for all the shards of both platforms.
+    needs: [resolve, android-build, android, ios-build, ios]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'failure' || needs.ios.result == 'success' || needs.ios.result == 'failure') }}
     runs-on: ubuntu-24.04
     environment: trove-device-tests
     timeout-minutes: 20
@@ -353,7 +628,14 @@ jobs:
           path: ${{ runner.temp }}/sealed
           merge-multiple: true
 
+      - name: Check that something was sealed
+        id: found
+        run: |
+          if ls "$RUNNER_TEMP"/sealed/*.json > /dev/null 2>&1; then echo "any=true" >> "$GITHUB_OUTPUT"
+          else echo "Nothing was sealed (every shard failed before its report); nothing to publish."; echo "any=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: Publish to trove-renders
+        if: steps.found.outputs.any == 'true'
         env:
           TROVE_RENDERS_AGE_RECIPIENT: ${{ vars.TROVE_RENDERS_AGE_RECIPIENT }}
           TROVE_RENDERS_AGE_KEY: ${{ secrets.TROVE_RENDERS_AGE_KEY }}
@@ -361,11 +643,11 @@ jobs:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: python3 -I tools/renders.py publish device-tests "$SHA" "$RUNNER_TEMP/sealed"
 
-      # The screenshots go to the trove-app pull request as a table of images from the private
-      # trove-renders; only people who can open trove-renders see them. Nothing here is printed.
+      # The screenshots go to the trove-app pull request as a table of images from the private trove-renders;
+      # only people who can open trove-renders see them. Nothing here is printed.
       - name: Mint a token that can only comment on the trove-app pull request
         id: comment-token
-        if: inputs.pr_number != ''
+        if: steps.found.outputs.any == 'true' && inputs.pr_number != ''
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           app-id: ${{ secrets.TROVE_CI_APP_ID }}
@@ -375,11 +657,11 @@ jobs:
           permission-pull-requests: write
 
       - name: Post the screenshots on the trove-app pull request
-        if: inputs.pr_number != ''
+        if: steps.found.outputs.any == 'true' && inputs.pr_number != ''
         env:
           TROVE_PR_COMMENT_TOKEN: ${{ steps.comment-token.outputs.token }}
           SHA: ${{ needs.resolve.outputs.sha }}
-          VERDICT: ${{ (needs.android.result != 'failure' && needs.ios.result != 'failure') && 'passed' || 'failed' }}
+          VERDICT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failed' || 'passed' }}
         run: |
           pr="$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")"
           [[ "$pr" =~ ^[0-9]{1,6}$ ]] || { echo "pr_number must be a number"; exit 1; }
