@@ -158,17 +158,10 @@ jobs:
               done ;;
             esac
           }
-          for appearance in light dark; do
-            xcrun simctl ui "$udid" appearance "$appearance"
-            for tab in recipes mealPlan grocery profile; do
-              shoot "$tab-$appearance" SIMCTL_CHILD_MUNCH_SCREENSHOT_SEED=1 SIMCTL_CHILD_MUNCH_START_TAB="$tab"
-            done
-            # A recipe page and guided cooking, from the same sample account.
-            shoot "recipe-$appearance" SIMCTL_CHILD_MUNCH_SCREENSHOT_SEED=1 SIMCTL_CHILD_MUNCH_START_RECIPE=Pancakes
-            shoot "cooking-$appearance" SIMCTL_CHILD_MUNCH_SCREENSHOT_SEED=1 SIMCTL_CHILD_MUNCH_START_RECIPE=Pancakes SIMCTL_CHILD_MUNCH_START_COOKING=1
-            for page in 1 2 3; do
-              shoot "components-$page-$appearance" SIMCTL_CHILD_MUNCH_COMPONENT_GALLERY="$page"
-            done
+          # PR #618: the import sheet's states with sample data (the app's debug MUNCH_IMPORT_GALLERY).
+          xcrun simctl ui "$udid" appearance light
+          for state in app-reading app-reading-slow app-already-saved app-failed app-pick app-review share-reading share-reading-slow share-already-saved share-failed share-saved share-handed-off; do
+            shoot "import-$state" SIMCTL_CHILD_MUNCH_IMPORT_GALLERY="$state"
           done
           echo "$(ls "$out"/*.png | wc -l | tr -d ' ') screenshots, $(grep -c 'NOT running' "$out/launch.log" || true) without the app running"
           # Every button on the goal screens is a library component or a spec exception:
