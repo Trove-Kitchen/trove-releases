@@ -2,7 +2,7 @@
 # Decides where a db-ops run goes (Samuel, Dec 4: dry runs and additive migrations don't wait for him).
 #   staging                          -> trove-staging, no guard
 #   production dry run               -> trove-production-db (no reviewer); the guard reports
-#   production apply, reviewed: true -> trove-production (Samuel approves); the guard reports
+#   production, reviewed: true       -> trove-production (Samuel approves), dry run or apply; the guard reports
 #   production apply, not reviewed   -> trove-production-db, the guard ENFORCES, and only if every file is
 #                                       a migration that is on trove-app main and was applied, unchanged, on
 #                                       staging by a successful db-ops run. Otherwise it stops and says why.
@@ -13,13 +13,13 @@ say() { echo "$*" >&2; }
 out() { echo "environment=$1"; echo "guard=$2"; }
 sql=false; [[ "$TASK" == migration || "$TASK" == batch || "$TASK" == content ]] && sql=true
 if [[ "$TARGET" == staging ]]; then out trove-staging off; exit 0; fi
+if [[ "$REVIEWED" == true ]]; then
+  say "Production run sent for Samuel's approval (reviewed: true)."
+  $sql && out trove-production report || out trove-production off; exit 0
+fi
 if [[ "$APPLY" != true ]]; then
   say "Production dry run: nothing is kept, so it runs without approval."
   $sql && out trove-production-db report || out trove-production-db off; exit 0
-fi
-if [[ "$REVIEWED" == true ]]; then
-  say "Production apply sent for Samuel's approval (reviewed: true)."
-  $sql && out trove-production report || out trove-production off; exit 0
 fi
 stop() { say "$1"; say "Dispatch again with reviewed: true to send it to Samuel."; exit 1; }
 [[ "$TASK" == migration || "$TASK" == batch ]] || stop "Only migrations apply without approval; $TASK changes data."
