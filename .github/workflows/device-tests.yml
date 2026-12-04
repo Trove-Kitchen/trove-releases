@@ -155,12 +155,15 @@ jobs:
               for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "RESOLVER_BASE_URL"):
                   f.write(f"{k}={esc(os.environ[k])}\n")
           PY
-          # Maven Central sometimes refuses the runner's dependency downloads (Nov 30 – Dec 1). Build
-          # again, at most twice, only when a refused download is what failed (as android-unit.yml).
-          for attempt in 1 2 3; do
-            gradle --no-daemon --console=plain :app:assembleDebug > "$RUNNER_TEMP/private/gradle.log" 2>&1 && { echo "build passed"; exit 0; }
+          # Maven Central sometimes refuses the runner's dependency downloads (Nov 30 – Dec 1; again
+          # three runs in a row on Dec 4, 45 s apart was too soon). Build again, at most four more
+          # times with a growing wait, only when a refused download is what failed. Gradle keeps what
+          # it already fetched, so each try asks for less. Only counts are printed (the log stays private).
+          for attempt in 1 2 3 4 5; do
+            gradle --no-daemon --console=plain :app:assembleDebug > "$RUNNER_TEMP/private/gradle.log" 2>&1 && { echo "build passed (attempt $attempt)"; exit 0; }
             grep -qsE 'Received status code 429|Could not (GET|download|resolve|HEAD) ' "$RUNNER_TEMP/private/gradle.log" || break
-            [ $attempt -lt 3 ] && { echo "android build: a download was refused, trying again ($attempt)"; sleep 45; }
+            echo "android build: attempt $attempt refused ($(grep -csE 'status code 429' "$RUNNER_TEMP/private/gradle.log") rate-limited, $(grep -csE 'Could not (GET|download|resolve|HEAD) ' "$RUNNER_TEMP/private/gradle.log") could-not lines)"
+            [ $attempt -lt 5 ] && { echo "android build: trying again in $((attempt * 60)) s"; sleep $((attempt * 60)); }
           done
           echo "The debug build failed; run Trove Android unit tests for the errors."
           exit 1
