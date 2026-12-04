@@ -7,9 +7,25 @@ name: Trove database ops
 # no database credentials, gets database work done: it dispatches this workflow
 # and the credentials stay in this repository's environments.
 #
-# - production runs in the `trove-production` environment, so every run waits for
-#   a required reviewer to approve it. staging runs in `trove-staging`, with no
-#   reviewer.
+# - Where a run goes (tools/db_gate.sh; Samuel, Dec 4: dry runs and additive
+#   migrations stop waiting for him):
+#     staging                               -> `trove-staging`, no reviewer.
+#     production dry run                    -> `trove-production-db`, no reviewer.
+#                                              Nothing is kept.
+#     production apply of migrations that   -> `trove-production-db`, no reviewer,
+#       are on trove-app main and were         with the guard enforcing (below).
+#       applied unchanged on staging
+#     any other production apply            -> stops; dispatch it again with
+#                                              `reviewed: true` and it goes to
+#                                              `trove-production`, which waits for
+#                                              Samuel's approval.
+# - The guard (tools/db_guard/*.sql) runs inside the transaction around the files.
+#   Additive means no existing column is removed, renamed, retyped or made NOT NULL,
+#   no existing row changes, and no view, function or policy is dropped without
+#   coming back. Enforcing, anything else rolls back. On a dry run or a reviewed
+#   apply it only reports, so a dry run says whether the apply will need Samuel.
+# - `trove-production-db` holds the same secrets as `trove-production` and only
+#   deploys from main, so only workflows merged here can use it.
 # - Only files in trove-app are run, at main or at a full commit given as `sha`
 #   (for a migration whose pull request waits on it). Nothing typed into the
 #   dispatch form is run as SQL.
@@ -60,6 +76,11 @@ on:
         required: false
         default: false
         type: boolean
+      reviewed:
+        description: 'Production apply only: send it to Samuel for approval (needed for content, repairs and anything not additive)'
+        required: false
+        default: false
+        type: boolean
       sha:
         description: trove-app commit to take the file from instead of main (full SHA)
         required: false
@@ -78,9 +99,48 @@ permissions:
   contents: read
 
 jobs:
-  run:
+  gate:
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.target == 'production' && 'trove-production' || 'trove-staging' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.gate.outputs.environment }}
+      guard: ${{ steps.gate.outputs.guard }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        if: inputs.target == 'production' && inputs.apply && !inputs.reviewed
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      - name: Decide where this runs
+        id: gate
+        env:
+          TARGET: ${{ inputs.target }}
+          TASK: ${{ inputs.task }}
+          FILES: ${{ inputs.path }}
+          APPLY: ${{ inputs.apply }}
+          REVIEWED: ${{ inputs.reviewed }}
+          SHA: ${{ inputs.sha }}
+          APP_TOKEN: ${{ steps.source-token.outputs.token }}
+          RUNS_TOKEN: ${{ github.token }}
+        run: bash tools/db_gate.sh >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: gate
+    runs-on: ubuntu-24.04
+    environment: ${{ needs.gate.outputs.environment }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -166,19 +226,29 @@ jobs:
           DB_URL: ${{ secrets.TROVE_DB_URL }}
           FILE: ${{ inputs.path }}
           APPLY: ${{ inputs.apply }}
+          GUARD: ${{ needs.gate.outputs.guard }}
+          GUARD_DIR: ${{ github.workspace }}/tools/db_guard
         run: |
           for f in $FILE; do [ -f "$f" ] || { echo "$f is not in trove-app at this commit."; exit 1; }; done
+          case "$GUARD" in off|report|enforce) ;; *) echo "unknown guard"; exit 1 ;; esac
           log="$RUNNER_TEMP/psql.log"
           end=rollback; [ "$APPLY" = "true" ] && end=commit
           set +e
           # One transaction around every file (a batch runs its files in the order given).
-          { echo 'begin;'; for f in $FILE; do echo "-- $f"; cat "$f"; echo; done; echo "$end;"; } \
+          # The guard (when on) records the schema and rows first and checks them after the files.
+          { echo 'begin;'
+            if [ "$GUARD" != off ]; then echo "select set_config('trove.guard', '$GUARD', true);"; cat "$GUARD_DIR/before.sql"; fi
+            for f in $FILE; do echo "-- $f"; cat "$f"; echo; done
+            [ "$GUARD" != off ] && cat "$GUARD_DIR/after.sql"
+            echo "$end;"; } \
             | psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -o /dev/null > "$log" 2>&1
           status=$?
           set -e
+          # The guard's verdict (table and column names only, never row contents).
+          grep -oE 'TROVE_GUARD: .*' "$log" | cut -c1-600 || true
           if [ $status -ne 0 ]; then
             echo "The file failed and nothing was kept. psql's errors:"
-            grep -E 'ERROR:' "$log" | cut -c1-300 || true
+            grep -E 'ERROR:' "$log" | grep -v TROVE_GUARD | cut -c1-300 || true
             rm -f "$log"
             exit 1
           fi
