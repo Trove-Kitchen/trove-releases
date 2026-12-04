@@ -101,15 +101,16 @@ jobs:
           set +e
           # Gradle's dependencies and Robolectric's Android jars come from Maven Central, which sometimes
           # refuses the runner (Nov 30: 429s, and "Failed to fetch maven artifact org.robolectric:…", on
-          # main too). Run again, at most twice, only when a refused download is what failed.
-          for attempt in 1 2 3; do
+          # main too; again Dec 4, when 45 s apart was too soon). Run again, at most four more times
+          # with a growing wait (60/120/180/240 s), only when a refused download is what failed.
+          for attempt in 1 2 3 4 5; do
             gradle --no-daemon --console=plain :app:testDebugUnitTest > "$RUNNER_TEMP/private/gradle.log" 2>&1
             status=$?
             [ $status -eq 0 ] && break
             # Also a dependency Gradle itself couldn't download (Maven Central answering 429, or a dropped GET).
             grep -rqsE 'Failed to fetch maven artifact org\.robolectric|Received status code 429|Could not (GET|download|resolve|HEAD) ' \
               app/build/test-results "$RUNNER_TEMP/private/gradle.log" || break
-            [ $attempt -lt 3 ] && { echo "android unit: a download was refused, trying again ($attempt)"; sleep 45; }
+            [ $attempt -lt 5 ] && { echo "android unit: a download was refused, trying again in $((attempt * 60)) s ($attempt)"; sleep $((attempt * 60)); }
           done
           set -e
           python3 -I "$GITHUB_WORKSPACE/tools/report.py" junit app/build/test-results "$RUNNER_TEMP/private/errors.md"
