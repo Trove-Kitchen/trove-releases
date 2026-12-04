@@ -77,7 +77,7 @@ on:
         default: false
         type: boolean
       reviewed:
-        description: 'Production apply only: send it to Samuel for approval (needed for content, repairs and anything not additive)'
+        description: 'Production only: send it to Samuel for approval (needed to apply content, repairs and anything not additive; also works for a dry run)'
         required: false
         default: false
         type: boolean
