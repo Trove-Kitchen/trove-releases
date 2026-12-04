@@ -211,7 +211,7 @@ jobs:
   ios:
     needs: resolve
     if: inputs.platforms != 'android'
-    runs-on: macos-15
+    runs-on: macos-26
     environment: trove-device-tests
     timeout-minutes: 90
     outputs:
