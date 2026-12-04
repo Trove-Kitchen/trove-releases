@@ -23,6 +23,7 @@ if [[ "$REVIEWED" == true ]]; then
 fi
 stop() { say "$1"; say "Dispatch again with reviewed: true to send it to Samuel."; exit 1; }
 [[ "$TASK" == migration || "$TASK" == batch ]] || stop "Only migrations apply without approval; $TASK changes data."
+[[ -z "$SHA" || "$SHA" =~ ^[0-9a-f]{40}$ ]] || stop "sha must be a full 40-character commit."
 ref="${SHA:-main}"
 if [[ -n "$SHA" ]]; then
   st=$(GH_TOKEN="$APP_TOKEN" gh api "repos/Trove-Kitchen/trove-app/compare/$SHA...main" --jq .status)
