@@ -92,13 +92,30 @@ fresh_device() {
     adb wait-for-device > /dev/null 2>&1 || true
   fi
 }
+# Android: the app's log for each flow (its process, plus the crash buffer), with the test account's email and
+# password masked. It is sealed with the rest and published only to the private trove-renders.
+logcat_start() { [ "$platform" = android ] && adb logcat -c > /dev/null 2>&1; return 0; }
+logcat_save() {  # <flow name>
+  [ "$platform" = android ] || return 0
+  local pid; pid="$(adb shell pidof "$app_id" 2> /dev/null | tr -d '\r' | awk '{print $1}')"
+  {
+    echo "--- crash buffer"; adb logcat -d -b crash -v threadtime 2> /dev/null
+    if [ -n "$pid" ]; then echo "--- app (pid $pid)"; adb logcat -d -v threadtime --pid="$pid" 2> /dev/null
+    else echo "--- app not running at the end of the flow"; fi
+  } | TE="${TROVE_TEST_EMAIL:-}" TP="${TROVE_TEST_PASSWORD:-}" perl -pe '
+      BEGIN { @s = grep { length } ($ENV{TE}, $ENV{TP}) }
+      for my $x (@s) { s/\Q$x\E/[masked]/g }' | tail -c 2000000 > "$out/logcat-$1.log"
+  return 0
+}
 status=0; retried=0
 for flow in "$src"/flows/[0-9]*.yaml; do
   name="$(basename "$flow" .yaml)"
   attempt=1
   while :; do
     began=$SECONDS; logged=$(log_lines)
+    logcat_start
     run_flow "$flow"; status=$?
+    logcat_save "$name"
     took=$((SECONDS - began))
     if ! runner_failed "$out/report-$name.xml" "$status"; then
       if [ "$status" -eq 0 ]; then echo "$platform: $name: passed (attempt $attempt, $took s)"
