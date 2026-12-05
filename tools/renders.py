@@ -41,6 +41,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # inside the encrypted archive.
 COMMITTED = (".png", ".jpg", ".xml")
 RECORDING = (".mp4", ".webm", ".mov")
+# Android device tests: the app's log per flow (run_flows.sh logcat_save), test account masked.
+LOGCAT = re.compile(r"logcat-[0-9A-Za-z_-]+\.log")
 # The exception: small previews of the recordings the runner's previewable.txt names, those that never film the
 # test password being typed (tools/previewable.py). Parts of one recording ("01-sign-in", "01-sign-in--2") join.
 PREVIEW_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -290,8 +292,8 @@ def publish(kind: str, sha: str, sealed_dir: str) -> None:
             p = s["platform"]
             src = plain / p
             for f in sorted(src.rglob("*")) if src.is_dir() else []:
-                if (f.is_file() and f.suffix.lower() in COMMITTED and not f.name.startswith("commands-")
-                        and f.stat().st_size < 20 * 1024 * 1024):
+                if (f.is_file() and not f.name.startswith("commands-") and f.stat().st_size < 20 * 1024 * 1024
+                        and (f.suffix.lower() in COMMITTED or LOGCAT.fullmatch(f.name))):
                     rel = Path(p) / f.relative_to(src)
                     (tree / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(f, tree / rel)
