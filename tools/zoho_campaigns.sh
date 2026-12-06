@@ -9,7 +9,7 @@ ACCOUNTS=https://accounts.zoho.com/oauth/v2/token
 API=https://campaigns.zoho.com/api/v1.1
 task="${1:?task}"
 
-fail() { echo "::error::$*"; exit 1; }
+fail() { echo "::error::$*" >&2; exit 1; }  # stderr: api() runs inside $(...), which would swallow stdout
 
 for v in ZOHO_CLIENT_ID ZOHO_CLIENT_SECRET ZOHO_REFRESH_TOKEN; do
   [ -n "${!v:-}" ] || fail "Missing secret TROVE_ZOHO_CAMPAIGNS_${v#ZOHO_} (repository secret; the local lane adds it)."
