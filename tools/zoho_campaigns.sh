@@ -4,6 +4,7 @@
 # Reads its inputs from environment variables set by the workflow. Never prints
 # the access token, contact lists, or the campaign's HTML; the log is public.
 set -euo pipefail
+shopt -s inherit_errexit  # stop at the first failure inside $(...), e.g. createCampaign refusing the sender
 
 ACCOUNTS=https://accounts.zoho.com/oauth/v2/token
 API=https://campaigns.zoho.com/api/v1.1
