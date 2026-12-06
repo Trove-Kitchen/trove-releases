@@ -32,9 +32,12 @@ unset resp
 api() {
   local method="$1" ep="$2"; shift 2
   local out
-  out="$(curl -sS -X "$method" -H "Authorization: Zoho-oauthtoken $ACCESS" "$API/$ep" "$@")" \
+  # resfmt must be in the query string: in a POST body Zoho ignores it and replies in XML
+  # (why the Dec 3 draft failed with "did not return JSON").
+  local sep='?'; [[ "$ep" == *\?* ]] && sep='&'
+  out="$(curl -sS -X "$method" -H "Authorization: Zoho-oauthtoken $ACCESS" "$API/$ep${sep}resfmt=JSON" "$@")" \
     || fail "Request to $ep failed."
-  jq -e . >/dev/null 2>&1 <<<"$out" || fail "$ep did not return JSON."
+  jq -e . >/dev/null 2>&1 <<<"$out" || fail "$ep did not return JSON (starts: $(head -c 60 <<<"$out" | tr -d '\n' | sed 's/[^A-Za-z0-9 <>=\/:._-]//g'))."
   local code status
   code="$(jq -r '.code // empty' <<<"$out")"
   status="$(jq -r '.status // empty' <<<"$out")"
@@ -101,7 +104,9 @@ case "$task" in
     # sent to a dedicated test list that must contain nobody but the given address.
     need CAMPAIGN_NAME campaign_name; need SUBJECT subject
     check_content_url
-    need TEST_EMAIL test_email; valid_email "$TEST_EMAIL" test_email
+    # The recipient comes from the repository secret TROVE_ZOHO_TEST_EMAIL (the workflow passes it
+    # when the test_email input is empty), so the address never appears in public inputs or logs.
+    need TEST_EMAIL "test_email (or the secret TROVE_ZOHO_TEST_EMAIL)"; valid_email "$TEST_EMAIL" test_email
     need TEST_LIST_KEY test_list_key; valid_key "$TEST_LIST_KEY" test_list_key
     [ "${TEST_LIST_KEY}" != "${LIST_KEY:-}" ] || fail "test_list_key must not be the audience list."
     info="$(jq -nc --arg e "$TEST_EMAIL" '{"Contact Email": $e}')"
@@ -120,7 +125,7 @@ case "$task" in
     key="$(create_campaign "[TEST] $CAMPAIGN_NAME" "[TEST] $SUBJECT" "$TEST_LIST_KEY")"
     [ -n "$key" ] || fail "Zoho created no test campaign key."
     api POST sendcampaign --data-urlencode resfmt=JSON --data-urlencode "campaignkey=$key" >/dev/null
-    echo "Test campaign $key sent to the single address given. The audience list was not touched."
+    echo "Test campaign $key sent to the single test address. The audience list was not touched."
     echo "Note: if the test list is double opt-in, Zoho may hold the address as unconfirmed and the test won't arrive until it is confirmed. Use a single opt-in list for tests."
     ;;
 
