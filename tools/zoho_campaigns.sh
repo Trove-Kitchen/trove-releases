@@ -80,7 +80,11 @@ create_campaign() {
     --data-urlencode "content_url=$CONTENT_URL" \
     --data-urlencode "list_details=$ld" \
     "${extra[@]}")"
-  jq -r '.campaignKey // empty' <<<"$out"
+  local key
+  key="$(jq -r '[.. | objects | (.campaignKey? // .campaign_key? // .campaignkey?) | select(type == "string" and length > 0)][0] // empty' <<<"$out")"
+  # Not found: show the reply's shape (keys and Zoho's message only, no values) so the field can be fixed.
+  [ -n "$key" ] || echo "createCampaign reply keys: $(jq -c '[paths(scalars) | map(tostring) | join(".")]' <<<"$out" | cut -c1-400); message: $(jq -r '.message // empty' <<<"$out" | cut -c1-200)" >&2
+  printf '%s' "$key"
 }
 
 case "$task" in
