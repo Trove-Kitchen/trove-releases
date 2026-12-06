@@ -83,7 +83,7 @@ create_campaign() {
   local key
   key="$(jq -r '[.. | objects | (.campaignKey? // .campaign_key? // .campaignkey?) | select(type == "string" and length > 0)][0] // empty' <<<"$out")"
   # Not found: show the reply's shape (keys and Zoho's message only, no values) so the field can be fixed.
-  [ -n "$key" ] || echo "createCampaign reply keys: $(jq -c '[paths(scalars) | map(tostring) | join(".")]' <<<"$out" | cut -c1-400); message: $(jq -r '.message // empty' <<<"$out" | cut -c1-200)" >&2
+  [ -n "$key" ] || echo "createCampaign reply (${#out} chars, $(jq -r type <<<"$out" 2>&1 | head -1)): $(head -c 300 <<<"$out" | tr -d '\n' | sed 's/[^A-Za-z0-9 {}":,._-]//g')" >&2
   printf '%s' "$key"
 }
 
