@@ -10,7 +10,8 @@ name: Trove Zoho Campaigns
 # task: lists  -> prints mailing list names and keys. No contacts are read.
 #       draft  -> creates a DRAFT campaign from a public `content_url`,
 #                 addressed to `list_key`; prints the campaign key. Sends nothing.
-#       test   -> sends a throwaway "[TEST]" copy to `test_email` only (see below).
+#       test   -> sends a throwaway "[TEST]" copy to one address only: `test_email`, or the
+#                 TROVE_ZOHO_TEST_EMAIL secret when that input is empty (see below).
 #       send   -> sends a draft campaign to its audience. Runs in the `trove-public`
 #                 environment, whose required reviewer (Samuel) must approve first.
 #                 Nothing reaches real subscribers without that approval.
@@ -76,7 +77,7 @@ on:
         required: false
         type: string
       test_email:
-        description: 'test: the one address that gets the test'
+        description: 'test: leave empty to use the TROVE_ZOHO_TEST_EMAIL secret (keeps the address out of the public run)'
         required: false
         type: string
       test_list_key:
@@ -114,7 +115,7 @@ jobs:
           FROM_NAME: ${{ inputs.from_name }}
           FROM_EMAIL: ${{ inputs.from_email }}
           LIST_KEY: ${{ inputs.list_key }}
-          TEST_EMAIL: ${{ inputs.test_email }}
+          TEST_EMAIL: ${{ inputs.test_email || secrets.TROVE_ZOHO_TEST_EMAIL }}
           TEST_LIST_KEY: ${{ inputs.test_list_key }}
           TASK: ${{ inputs.task }}
         run: tools/zoho_campaigns.sh "$TASK"
