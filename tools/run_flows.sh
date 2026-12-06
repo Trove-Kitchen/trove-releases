@@ -10,6 +10,12 @@ tools="$(cd "$(dirname "$0")" && pwd)"
 src="$RUNNER_TEMP/trove-source"
 out="$RUNNER_TEMP/flows-out/$platform"
 mkdir -p "$out" "$RUNNER_TEMP/private"
+# iPhone screenshots get Apple's clean status bar (9:41, full signal and battery), so a device-test
+# screenshot can be used as it is (store assets, social slides). Display only; the app can't tell.
+status_bar() {
+  xcrun simctl status_bar booted override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+    --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 > /dev/null 2>&1 || true
+}
 if [ "$platform" = android ]; then
   app_id=com.adestudios.trove
   adb install -r "$app" > "$RUNNER_TEMP/private/install.log" 2>&1 || { echo "android: install failed"; exit 0; }
@@ -20,6 +26,7 @@ if [ "$platform" = android ]; then
 else
   app_id=ade-studios.Munch-RKCK
   xcrun simctl install booted "$app" > "$RUNNER_TEMP/private/install.log" 2>&1 || { echo "ios: install failed"; exit 0; }
+  status_bar
 fi
 # Same library every run: drop the test account's earlier imports of the test link.
 python3 -I "$tools/remove_test_imports.py" || true
@@ -83,6 +90,7 @@ fresh_device() {
     xcrun simctl bootstatus trove-flows -b > /dev/null 2>&1 || true
     xcrun simctl uninstall booted dev.mobile.maestro-driver-iosUITests.xctrunner > /dev/null 2>&1 || true
     xcrun simctl install booted "$app" >> "$RUNNER_TEMP/private/install.log" 2>&1 || true
+    status_bar
     local i; for i in $(seq 1 30); do
       xcrun simctl get_app_container booted "$app_id" > /dev/null 2>&1 && return 0; sleep 2
     done
