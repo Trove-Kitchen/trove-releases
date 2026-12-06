@@ -32,10 +32,11 @@ unset resp
 api() {
   local method="$1" ep="$2"; shift 2
   local out
-  # resfmt must be in the query string: in a POST body Zoho ignores it and replies in XML
-  # (why the Dec 3 draft failed with "did not return JSON").
-  local sep='?'; [[ "$ep" == *\?* ]] && sep='&'
-  out="$(curl -sS -X "$method" -H "Authorization: Zoho-oauthtoken $ACCESS" "$API/$ep${sep}resfmt=JSON" "$@")" \
+  # resfmt=JSON exactly once, in the query string. In a POST body Zoho ignores it and replies in
+  # XML (why the Dec 3 draft failed); given twice it also replies in XML. GET calls pass it with -G.
+  local url="$API/$ep"
+  [ "$method" = GET ] || url="$url?resfmt=JSON"
+  out="$(curl -sS -X "$method" -H "Authorization: Zoho-oauthtoken $ACCESS" "$url" "$@")" \
     || fail "Request to $ep failed."
   jq -e . >/dev/null 2>&1 <<<"$out" || fail "$ep did not return JSON (starts: $(head -c 60 <<<"$out" | tr -d '\n' | sed 's/[^A-Za-z0-9 <>=\/:._-]//g'))."
   local code status
@@ -72,7 +73,6 @@ create_campaign() {
   [ -z "${TOPIC_ID:-}" ] || extra=(--data-urlencode "topicId=$TOPIC_ID")
   ld="$(jq -nc --arg k "$listkey" '{($k): []}')"
   out="$(api POST createCampaign \
-    --data-urlencode resfmt=JSON \
     --data-urlencode "campaignname=$name" \
     --data-urlencode "from_email=$FROM_EMAIL" \
     --data-urlencode "from_name=$FROM_NAME" \
@@ -111,7 +111,6 @@ case "$task" in
     [ "${TEST_LIST_KEY}" != "${LIST_KEY:-}" ] || fail "test_list_key must not be the audience list."
     info="$(jq -nc --arg e "$TEST_EMAIL" '{"Contact Email": $e}')"
     api POST json/listsubscribe \
-      --data-urlencode resfmt=JSON \
       --data-urlencode "listkey=$TEST_LIST_KEY" \
       --data-urlencode "contactinfo=$info" >/dev/null
     # Everyone on the test list, active or not, must be this address.
@@ -124,7 +123,7 @@ case "$task" in
     done
     key="$(create_campaign "[TEST] $CAMPAIGN_NAME" "[TEST] $SUBJECT" "$TEST_LIST_KEY")"
     [ -n "$key" ] || fail "Zoho created no test campaign key."
-    api POST sendcampaign --data-urlencode resfmt=JSON --data-urlencode "campaignkey=$key" >/dev/null
+    api POST sendcampaign --data-urlencode "campaignkey=$key" >/dev/null
     echo "Test campaign $key sent to the single test address. The audience list was not touched."
     echo "Note: if the test list is double opt-in, Zoho may hold the address as unconfirmed and the test won't arrive until it is confirmed. Use a single opt-in list for tests."
     ;;
@@ -144,7 +143,7 @@ case "$task" in
       *" $LIST_KEY "*) ;;
       *) fail "Campaign's lists (${attached:-none reported}) don't include list_key. Refusing to send." ;;
     esac
-    out="$(api POST sendcampaign --data-urlencode resfmt=JSON --data-urlencode "campaignkey=$CAMPAIGN_KEY")"
+    out="$(api POST sendcampaign --data-urlencode "campaignkey=$CAMPAIGN_KEY")"
     echo "Sent. Zoho says: $(jq -r '.campaign_status // .message // "ok"' <<<"$out")"
     ;;
 
