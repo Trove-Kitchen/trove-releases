@@ -1,0 +1,160 @@
+name: Trove functions deploy
+
+# Deploys one Supabase Edge Function from trove-app (supabase/functions/<name>) to
+# trove-staging or trove production. This is how functions reach production without
+# the local lane: the cloud lane dispatches this workflow and the access token stays
+# in this repository (Samuel, Dec 7: push-dispatch first, production waits for him).
+#
+# - Where a run goes:
+#     staging     -> `trove-staging`, no reviewer.
+#     production  -> `trove-production`, which waits for Samuel's approval.
+# - Only functions in trove-app are deployed, at main or at a full commit given as
+#   `sha`. The function is picked from a fixed list, never typed in.
+# - The function's own tests (deno test) run first; a failing test stops the deploy.
+# - JWT checks follow each function's header comment: delete-account checks the
+#   caller's JWT; push-dispatch, signup-alert and zoho-user-sync are called with a
+#   dispatch secret, not a JWT, so they deploy with --no-verify-jwt.
+# - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
+#   token, set by the local lane). The project is chosen from the target here, never
+#   from a secret, so a staging run can't reach production.
+# - This log is public. It prints the function, the target and the short commit.
+#   It never prints source, secrets or the CLI's full output.
+
+run-name: 'Trove functions deploy: ${{ inputs.function }} to ${{ inputs.target }}${{ inputs.sha && format('' at {0}'', inputs.sha) || '''' }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which project
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      function:
+        description: Which function
+        required: true
+        default: push-dispatch
+        type: choice
+        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account]
+      sha:
+        description: trove-app commit to deploy instead of main (full SHA)
+        required: false
+        type: string
+
+concurrency:
+  # One deploy per project at a time; a second waits instead of cancelling.
+  group: trove-functions-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.target == 'production' && 'trove-production' || 'trove-staging' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        id: inputs
+        run: |
+          target="$(jq -r '.inputs.target' "$GITHUB_EVENT_PATH")"
+          fn="$(jq -r '.inputs.function' "$GITHUB_EVENT_PATH")"
+          sha="$(jq -r '.inputs.sha // ""' "$GITHUB_EVENT_PATH")"
+          case "$target" in
+            production) ref=pfkhrnbgxaamrugdlqxm ;;
+            staging) ref=kcmldknrfijrhacnqwjx ;;
+            *) echo "unknown target"; exit 1 ;;
+          esac
+          case "$fn" in
+            push-dispatch|signup-alert|zoho-user-sync) jwt=off ;;
+            delete-account) jwt=on ;;
+            *) echo "unknown function"; exit 1 ;;
+          esac
+          [ -z "$sha" ] || [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be a full 40-character commit"; exit 1; }
+          {
+            echo "project=$ref"
+            echo "function=$fn"
+            echo "jwt=$jwt"
+            echo "ref=${sha:-main}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the access token is set
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] \
+            || { echo "SUPABASE_ACCESS_TOKEN is not set in this repository. The local lane adds it (trove-app#349)."; exit 1; }
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      - id: source
+        uses: ./.github/actions/fetch-source
+        with:
+          ref: ${{ steps.inputs.outputs.ref }}
+          token: ${{ steps.source-token.outputs.token }}
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Run the function's tests
+        working-directory: ${{ runner.temp }}/trove-source/supabase/functions
+        env:
+          FN: ${{ steps.inputs.outputs.function }}
+        run: |
+          [ -f "$FN/index.ts" ] || { echo "$FN is not in trove-app at this commit."; exit 1; }
+          if ls "$FN"/*.test.ts > /dev/null 2>&1; then
+            log="$RUNNER_TEMP/deno.log"
+            if deno test --quiet --allow-env --allow-net=localhost "$FN"/ > "$log" 2>&1; then
+              echo "tests: passed ($(grep -cE '\.\.\. ok' "$log" || echo 0) ok)"
+            else
+              echo "tests: failed. Failing test names:"
+              grep -E '=> |FAILED' "$log" | cut -c1-200 | head -20 || true
+              rm -f "$log"; exit 1
+            fi
+            rm -f "$log"
+          else
+            echo "tests: none for $FN"
+          fi
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.5.0
+
+      - name: Deploy
+        working-directory: ${{ runner.temp }}/trove-source
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_YES: '1'
+          PROJECT: ${{ steps.inputs.outputs.project }}
+          FN: ${{ steps.inputs.outputs.function }}
+          JWT: ${{ steps.inputs.outputs.jwt }}
+          TARGET: ${{ inputs.target }}
+          SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          args=(functions deploy "$FN" --remote="$PROJECT" --use-api --yes)
+          [ "$JWT" = off ] && args+=(--no-verify-jwt)
+          log="$RUNNER_TEMP/deploy.log"
+          if supabase "${args[@]}" > "$log" 2>&1; then
+            echo "Deployed $FN to $TARGET at ${SHA:0:12}."
+          else
+            echo "The deploy failed. The CLI's error lines:"
+            grep -iE 'error|failed' "$log" | grep -v -i 'token' | cut -c1-300 | head -20 || true
+            rm -f "$log"; exit 1
+          fi
+          rm -f "$log"
+          echo "### Deployed \`$FN\` to $TARGET at \`${SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
