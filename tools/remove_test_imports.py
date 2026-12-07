@@ -1,7 +1,7 @@
 """Before a device run: remove the staging test account's earlier imports of the
 flows' recipe link, and the plan rows that point at them, so each run imports
 into the same library instead of adding another copy, and every meal plan row
-older than an hour. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
+and every public copy (community_recipes) older than an hour. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
 a copy another run is still using.
 
 Staging only (checks the project ref). Prints counts, never values.
@@ -57,6 +57,17 @@ def main():
         call('DELETE', f'{base}/rest/v1/meal_plan_items?owner=eq.{owner}'
                        f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token)
     print(f'cleanup: removed {len(old)} earlier meal plan row(s)')
+    # Saving an import publishes a public copy in community_recipes, and the removal of the
+    # private recipe above doesn't touch it. 242 copies of one recipe piled up on staging by
+    # Dec 7 and filled the phones' 250-newest community window, hiding every cuisine shelf.
+    # The owner-delete policy lets the account delete its own public rows. As above, only rows
+    # older than an hour, and only this account's: a run's own copy stays for the flows using it.
+    public = call('GET', f'{base}/rest/v1/community_recipes?select=id&owner=eq.{owner}'
+                         f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
+    if public:
+        call('DELETE', f'{base}/rest/v1/community_recipes?owner=eq.{owner}'
+                       f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token)
+    print(f'cleanup: removed {len(public)} earlier public copy(ies) of the test account')
     return 0
 
 
