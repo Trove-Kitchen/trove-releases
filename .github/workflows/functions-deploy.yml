@@ -122,8 +122,13 @@ jobs:
             if deno test --quiet --allow-env --allow-net=localhost "$FN"/ > "$log" 2>&1; then
               echo "tests: passed ($(grep -cE '\.\.\. ok' "$log" || echo 0) ok)"
             else
-              echo "tests: failed. Failing test names:"
-              grep -E '=> |FAILED' "$log" | cut -c1-200 | head -20 || true
+              # Public log: test names, TypeScript error codes and file:line only, never source lines.
+              plain="$(sed 's/\x1b\[[0-9;]*m//g' "$log")"
+              echo "tests: failed."
+              printf '%s\n' "$plain" | grep -E '=> |FAILED' | cut -c1-200 | head -20 || true
+              printf '%s\n' "$plain" | grep -oE 'TS[0-9]{4}' | sort | uniq -c || true
+              printf '%s\n' "$plain" | grep -oE 'functions/[A-Za-z0-9_./-]+\.ts:[0-9]+:[0-9]+' | head -20 || true
+              printf '%s\n' "$plain" | grep -qE 'Type checking failed|TS[0-9]{4}' && echo "type check failed: run deno check $FN/*.ts in trove-app to see the errors."
               rm -f "$log"; exit 1
             fi
             rm -f "$log"
