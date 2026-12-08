@@ -348,7 +348,18 @@ jobs:
           owner: Trove-Kitchen
           repositories: trove-renders
 
-      - run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq age ffmpeg > /dev/null
+      # The runner's apt mirror has hung for 20+ minutes (Dec 8, twice), cancelling the publish:
+      # time-box each attempt and retry.
+      - name: Install age and ffmpeg
+        timeout-minutes: 12
+        run: |
+          for i in 1 2 3; do
+            timeout 150 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq > /dev/null \
+              && timeout 300 sudo apt-get install -y -qq age ffmpeg > /dev/null && exit 0
+            echo "apt attempt $i did not finish; retrying"
+            sleep 10
+          done
+          exit 1
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
