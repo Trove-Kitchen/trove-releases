@@ -213,7 +213,9 @@ jobs:
     if: inputs.platforms != 'android'
     runs-on: macos-26
     environment: trove-device-tests
-    timeout-minutes: 90
+    # 16 iOS flows take about 75 min on a slow runner, and a flow that times out (600 s) is retried
+    # once on a fresh device, so 90 left no room for a retry (trove-app #719, Dec 8).
+    timeout-minutes: 120
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       sealed: ${{ steps.seal.outputs.sealed }}
