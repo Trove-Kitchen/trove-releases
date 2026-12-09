@@ -1,0 +1,41 @@
+# What each trove-app Maestro flow needs, and how long it takes. Read by tools/plan_flows.py.
+#
+# flow     A flow's key: its file name without the order prefix (01-, 05b-, ...), so a renumbered
+#          flow keeps its row. A flow the ref has that is not listed here is scheduled as if it
+#          needed an imported recipe, so a new flow is safe before it gets a row.
+# needs_*  Flows that must have run on the same device and account before this one (comma list, or -).
+#          Maestro flows keep no state of their own: each one starts from what the flows before it left
+#          in the app and in the test account (signed in, the imported test recipe, its meal plan row).
+#          A shard runs the flows it needs first, as setup, and reports only the flows it owns.
+#          A flow that does nothing on a platform (iOS-only flows on Android) needs nothing there.
+# secs_*   Seconds on a CI device, from passing runs (iOS Dec 3, Android Dec 3). Used to balance shards only.
+# last     "last" for a flow that signs the app out (or clears the app's data, which signs it out): it runs
+#          after every other flow of its shard. It need not sign in itself.
+#
+# Updated Dec 9 for every flow in trove-app main plus 05g-import-loading (branch import-loading-phones). Seconds
+# for flows added since Dec 3 are estimates (marked est.) until a sharded run reports their times.
+#
+# flow	needs_ios	needs_android	secs_ios	secs_android	last
+onboarding-first-screen	-	-	10	90	last
+sign-in	-	-	170	90
+import-and-collect	sign-in	sign-in	200	110
+view-recipe	import-and-collect	import-and-collect	195	75
+add-to-meal-plan	import-and-collect	import-and-collect	120	35
+stock-grocery-item	add-to-meal-plan	add-to-meal-plan	150	70
+notification-settings	sign-in	sign-in	125	35
+notifications-screen	sign-in	sign-in	255	35
+save-stays-on-recipe	import-and-collect	-	280	10
+step-photos	sign-in	sign-in	260	130
+filters	import-and-collect	-	145	20
+browse-by-cuisine	sign-in	sign-in	120	60
+import-card	sign-in	sign-in	120	70
+import-loading	sign-in	sign-in	130	70
+plates	add-to-meal-plan	add-to-meal-plan	150	80
+review-photo	import-and-collect	import-and-collect	150	90
+share-to-trove	-	sign-in	10	90
+tap-to-rate	import-and-collect	import-and-collect	150	90
+composer-photos	import-and-collect	-	130	10
+push-opens-recipe	-	-	20	20
+onboarding	sign-in	-	200	10
+first-screen	-	-	120	10	last
+google-sign-in	-	-	150	35	last
