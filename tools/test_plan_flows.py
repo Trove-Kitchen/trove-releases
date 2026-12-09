@@ -66,10 +66,31 @@ class Selection(unittest.TestCase):
         self.assertIn("plates", owned(plan("ios", "all", files=files)))
 
     def test_unknown_flow_needs_a_recipe(self):
-        r = plan("ios", "all", files=FILES + ["05g-import-card"])
-        self.assertEqual(r["unknown"], ["import-card"])
-        shard = next(s for s in r["shards"] if "import-card" in s["owned"])
+        r = plan("ios", "all", files=FILES + ["05z-brand-new"])
+        self.assertEqual(r["unknown"], ["brand-new"])
+        shard = next(s for s in r["shards"] if "brand-new" in s["owned"])
         self.assertIn("import-and-collect", shard["run"])
+
+
+CURRENT = ["00-onboarding-first-screen", "01-sign-in", "02-import-and-collect", "03-view-recipe", "04-add-to-meal-plan",
+           "05-stock-grocery-item", "05b-notification-settings", "05c-notifications-screen", "05d-save-stays-on-recipe",
+           "05e-step-photos", "05f-filters", "05g-browse-by-cuisine", "05g-import-card", "05g-import-loading",
+           "05g-plates", "05g-review-photo", "05h-share-to-trove", "05i-tap-to-rate", "05j-composer-photos",
+           "05k-push-opens-recipe", "07-onboarding", "08-first-screen", "99-google-sign-in"]  # trove-app, Dec 9
+
+
+class CurrentFlows(unittest.TestCase):
+    def test_every_current_flow_has_a_row_and_runs_once(self):
+        for p in pf.PLATFORMS:
+            r = plan(p, "all", files=CURRENT)
+            self.assertEqual(r["unknown"], [])
+            self.assertEqual(owned(r), sorted(pf.key_of(f) for f in CURRENT))
+
+    def test_sign_out_flows_run_last(self):
+        for p in pf.PLATFORMS:
+            for s in plan(p, "all", files=CURRENT)["shards"]:
+                lasts = [k for k in s["run"] if INFO[k].last]
+                self.assertEqual(s["run"][len(s["run"]) - len(lasts):], lasts)
 
 
 class Shards(unittest.TestCase):

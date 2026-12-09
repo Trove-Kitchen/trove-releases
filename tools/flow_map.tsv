@@ -47,34 +47,45 @@ android/app/*.kts	android	*
 android/gradle.properties	android	*
 android/gradle/**	android	*
 
-# Features whose files belong to one flow or a few.
+# Features whose files belong to one flow or a few. (Dec 9: rows for the flows added since Dec 3. The review
+# sheet lives in the plate files, so they run the review flows too.)
+Munch/Onboarding*.swift	ios	onboarding,first-screen
+Munch/ImportCardsView.swift	ios	import-card,import-loading
+android/app/src/main/java/**/ImportCards*.kt	android	import-card,import-loading
+Munch/ReviewPrompt.swift	ios	plates,review-photo,tap-to-rate,composer-photos
+android/app/src/main/java/**/Reviews*.kt	android	plates,review-photo,tap-to-rate
+android/app/src/main/java/**/ReviewLines.kt	android	plates,review-photo,tap-to-rate
+android/app/src/main/java/**/ReviewPrompt.kt	android	plates,review-photo,tap-to-rate
+android/app/src/main/java/**/ShareActivity.kt	android	share-to-trove
+android/app/src/main/java/**/DeepLinks.kt	android	push-opens-recipe
+Munch/DeepLinks.swift	ios	push-opens-recipe
 Munch/Grocery*.swift	ios	stock-grocery-item
 android/app/src/main/java/**/Grocery*.kt	android	stock-grocery-item
 android/app/src/main/java/**/KrogerCart.kt	android	stock-grocery-item
-Munch/Plate*.swift	ios	plates
-Munch/Plates.swift	ios	plates
-Munch/ShareCard.swift	ios	plates
-android/app/src/main/java/**/Plate*.kt	android	plates
-android/app/src/main/java/**/ShareCard*.kt	android	plates
+Munch/Plate*.swift	ios	plates,review-photo,tap-to-rate,composer-photos
+Munch/Plates.swift	ios	plates,review-photo,tap-to-rate,composer-photos
+Munch/ShareCard.swift	ios	plates,review-photo,tap-to-rate,composer-photos
+android/app/src/main/java/**/Plate*.kt	android	plates,review-photo,tap-to-rate
+android/app/src/main/java/**/ShareCard*.kt	android	plates,review-photo,tap-to-rate
 Munch/MealPlanViewController.swift	ios	add-to-meal-plan,stock-grocery-item,plates
 android/app/src/main/java/**/PlanSync.kt	android	add-to-meal-plan,stock-grocery-item,plates
-Munch/Notices.swift	ios	notification-settings,notifications-screen
+Munch/Notices.swift	ios	notification-settings,notifications-screen,push-opens-recipe
 Munch/ActivityFeed.swift	ios	notification-settings,notifications-screen
-android/app/src/main/java/**/Notices.kt	android	notification-settings,notifications-screen
+android/app/src/main/java/**/Notices.kt	android	notification-settings,notifications-screen,push-opens-recipe
 android/app/src/main/java/**/Activity*.kt	android	notification-settings,notifications-screen
 android/app/src/main/java/**/MealReminders.kt	android	notification-settings,notifications-screen
-android/app/src/main/java/**/TrovePush.kt	android	notification-settings,notifications-screen
-Munch/ImportRecipeSheet.swift	ios	import-and-collect,step-photos,save-stays-on-recipe
-Munch/VideoRecipeImport.swift	ios	import-and-collect,step-photos,save-stays-on-recipe
-android/app/src/main/java/**/LinkImport.kt	android	import-and-collect,step-photos,save-stays-on-recipe
-android/app/src/main/java/**/ImportAttempts.kt	android	import-and-collect,step-photos,save-stays-on-recipe
-android/app/src/main/java/**/PastedRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe
-android/app/src/main/java/**/ReviewRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe
-android/app/src/main/java/**/SaveToast.kt	android	import-and-collect,step-photos,save-stays-on-recipe
-Munch/DiscoverShelvesView.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
-Munch/FeaturedCollections.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
-android/app/src/main/java/**/Discover.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
-android/app/src/main/java/**/FeaturedScreens.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters
+android/app/src/main/java/**/TrovePush.kt	android	notification-settings,notifications-screen,push-opens-recipe
+Munch/ImportRecipeSheet.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+Munch/VideoRecipeImport.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+android/app/src/main/java/**/LinkImport.kt	android	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+android/app/src/main/java/**/ImportAttempts.kt	android	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+android/app/src/main/java/**/PastedRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+android/app/src/main/java/**/ReviewRecipe.kt	android	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+android/app/src/main/java/**/SaveToast.kt	android	import-and-collect,step-photos,save-stays-on-recipe,import-card,import-loading,share-to-trove
+Munch/DiscoverShelvesView.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters,browse-by-cuisine
+Munch/FeaturedCollections.swift	ios	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters,browse-by-cuisine
+android/app/src/main/java/**/Discover.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters,browse-by-cuisine
+android/app/src/main/java/**/FeaturedScreens.kt	android	import-and-collect,step-photos,save-stays-on-recipe,notifications-screen,filters,browse-by-cuisine
 
 # Nothing the phones run: documents, the web site, the video service (its own checks: resolver-container
 # and import-check), marketing content and spikes. Below the shared rows, so tokens.json still runs all.

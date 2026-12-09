@@ -15,8 +15,7 @@ name: Trove device tests
 # Accounts: a pool of six, TROVE_TEST_EMAIL_1..6 / TROVE_TEST_PASSWORD_1..6, in two lanes of three. A run takes
 # lane (pr_number % 2) + 1 (accounts 1-3 or 4-6), each shard on its own account. If the pool is empty or
 # incomplete for the lane, the run falls back to the single TROVE_TEST_EMAIL / TROVE_TEST_PASSWORD account and
-# one shard per platform. Runs stay in the one global group `trove-device-tests` (see concurrency below) until
-# the pool exists; then it becomes one group per lane, so two pull requests can run at once.
+# one shard per platform. Runs queue per lane (see concurrency below), so two pull requests can run at once.
 #
 # Environment trove-device-tests (no reviewer): the accounts above, SUPABASE_URL, SUPABASE_ANON_KEY and
 # RESOLVER_BASE_URL, all staging (tools/require_staging.sh refuses anything else), plus TROVE_RENDERS_AGE_KEY
@@ -62,13 +61,13 @@ on:
 env:
   SEED_PLAN_ROWS: ${{ inputs.long_plan || '0' }}
 
-# One run at a time, as before sharding: every run's accounts (the single one, or a lane's three) belong to it
-# until it ends, and a newer pending run replaces an older pending one. Workflow-level concurrency can't see
-# secrets, so it can't tell an empty pool from a full one. Once the pool secrets exist, replace the group with
-#   trove-device-tests-${{ (endsWith(inputs.pr_number, '1') || endsWith(inputs.pr_number, '3') || endsWith(inputs.pr_number, '5') || endsWith(inputs.pr_number, '7') || endsWith(inputs.pr_number, '9')) && 'lane-2' || 'lane-1' }}
-# so two pull requests (an odd and an even number) run at once, each on its own lane's accounts.
+# One run per lane at a time: lane 2 is the odd pull request numbers, lane 1 the even ones and runs without a
+# number, each on its own three accounts (trove-device-tests environment, pool of six), so two pull requests run
+# at once. A newer pending run in a lane replaces an older pending one. (If the pool is incomplete for a lane the
+# run falls back to the single account, which two lanes would then share: restore the one group
+# `trove-device-tests` while the pool is incomplete.)
 concurrency:
-  group: trove-device-tests
+  group: trove-device-tests-${{ (endsWith(inputs.pr_number, '1') || endsWith(inputs.pr_number, '3') || endsWith(inputs.pr_number, '5') || endsWith(inputs.pr_number, '7') || endsWith(inputs.pr_number, '9')) && 'lane-2' || 'lane-1' }}
   cancel-in-progress: false
 
 permissions:
@@ -407,9 +406,7 @@ jobs:
     if: needs.resolve.outputs.ios_count != '0'
     runs-on: macos-26
     environment: trove-device-tests
-    # 16 iOS flows take about 75 min on a slow runner, and a flow that times out (600 s) is retried
-    # once on a fresh device, so 90 left no room for a retry (trove-app #719, Dec 8).
-    timeout-minutes: 120
+    timeout-minutes: 45
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -495,9 +492,12 @@ jobs:
   ios:
     needs: [resolve, ios-build]
     if: needs.resolve.outputs.ios_count != '0'
-    runs-on: macos-15
+    runs-on: macos-26
     environment: trove-device-tests
-    timeout-minutes: 90
+    # 16 iOS flows take about 75 min on a slow runner, and a flow that times out (600 s) is retried
+    # once on a fresh device, so 90 left no room for a retry (trove-app #719, Dec 8). Shards are
+    # smaller, but a single-account fallback run is still one shard with every flow.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.ios_matrix) }}

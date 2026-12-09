@@ -9,9 +9,14 @@
 #          A shard runs the flows it needs first, as setup, and reports only the flows it owns.
 #          A flow that does nothing on a platform (iOS-only flows on Android) needs nothing there.
 # secs_*   Seconds on a CI device, from passing runs (iOS Dec 3, Android Dec 3). Used to balance shards only.
-# last     "last" for a flow that signs the app out: it runs after every other flow of its shard.
+# last     "last" for a flow that signs the app out (or clears the app's data, which signs it out): it runs
+#          after every other flow of its shard. It need not sign in itself.
+#
+# Updated Dec 9 for every flow in trove-app main plus 05g-import-loading (branch import-loading-phones). Seconds
+# for flows added since Dec 3 are estimates (marked est.) until a sharded run reports their times.
 #
 # flow	needs_ios	needs_android	secs_ios	secs_android	last
+onboarding-first-screen	-	-	10	90	last
 sign-in	-	-	170	90
 import-and-collect	sign-in	sign-in	200	110
 view-recipe	import-and-collect	import-and-collect	195	75
@@ -22,5 +27,15 @@ notifications-screen	sign-in	sign-in	255	35
 save-stays-on-recipe	import-and-collect	-	280	10
 step-photos	sign-in	sign-in	260	130
 filters	import-and-collect	-	145	20
+browse-by-cuisine	sign-in	sign-in	120	60
+import-card	sign-in	sign-in	120	70
+import-loading	sign-in	sign-in	130	70
 plates	add-to-meal-plan	add-to-meal-plan	150	80
+review-photo	import-and-collect	import-and-collect	150	90
+share-to-trove	-	sign-in	10	90
+tap-to-rate	import-and-collect	import-and-collect	150	90
+composer-photos	import-and-collect	-	130	10
+push-opens-recipe	-	-	20	20
+onboarding	sign-in	-	200	10
+first-screen	-	-	120	10	last
 google-sign-in	-	-	150	35	last
