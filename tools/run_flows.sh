@@ -167,6 +167,7 @@ for name in "${names[@]}"; do
       break
     fi
     echo "$platform: $name: runner failure (attempt $attempt, $took s, $(runner_reason "$status" "$logged")); retrying on a fresh device"
+    python3 -I "$tools/step_tail.py" "$RUNNER_TEMP/private/maestro-$platform.log" "$logged" || true
     fresh_device
     attempt=$((attempt + 1)); retried=$((retried + 1))
   done
