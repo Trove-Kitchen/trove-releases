@@ -76,7 +76,7 @@ def flows_from_junit(out: Path) -> list[dict]:
             name = re.sub(r"[^A-Za-z0-9 ._:/()-]", "", case.get("name") or "?")[:120]
             # "file" orders a merged report: the flow's file name, from report-<file>.xml
             flows.append({"flow": name, "result": "skipped" if skipped else "failed" if failed else "passed",
-                          "file": re.sub(r"^report-(setup-|missing-)?|\.xml$", "", report.name)[:120]})
+                          "file": re.sub(r"^report-(setup-|missing-|noresult-|notrun-)?|\.xml$", "", report.name)[:120]})
     return flows
 
 

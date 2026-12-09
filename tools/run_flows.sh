@@ -126,14 +126,20 @@ logcat_save() {  # <flow name> <output dir>
 fail_report() {  # <flow stem> <report file>
   printf '<testsuite name="setup" tests="1" failures="1"><testcase name="%s (setup)"><failure message="setup failed"/></testcase></testsuite>\n' "$1" > "$2"
 }
+# A flow with no verdict (out of retries, or never reached because an earlier flow failed) is counted as skipped,
+# so "N of M" covers every flow the shard was given, not only those that ran.
+skip_report() {  # <flow stem> <why> <report file>
+  printf '<testsuite name="skipped" tests="1" skipped="1"><testcase name="%s (%s)"><skipped message="%s"/></testcase></testsuite>\n' "$1" "$2" "$2" > "$3"
+}
 if [ -n "${FLOWS:-}" ]; then
   read -r -a names <<< "$FLOWS"
 else
   names=(); for flow in "$src"/flows/[0-9]*.yaml; do names+=("$(basename "$flow" .yaml)"); done
 fi
 is_setup() { case " ${SETUP_FLOWS:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
-status=0; retried=0
+status=0; retried=0; reached=0
 for name in "${names[@]}"; do
+  reached=$((reached + 1))
   flow="$src/flows/$name.yaml"
   if is_setup "$name"; then dest="$setup_out"; else dest="$out"; fi
   if ! [[ "$name" =~ ^[0-9][A-Za-z0-9-]*$ ]] || [ ! -f "$flow" ]; then
@@ -157,6 +163,7 @@ for name in "${names[@]}"; do
     rm -f "$dest/report-$name.xml"
     if [ "$attempt" -gt "$flow_retries" ] || [ "$retried" -ge "$run_retries" ]; then
       echo "$platform: $name: runner failure (attempt $attempt, $took s, $(runner_reason "$status" "$logged")); no retries left, so this flow has no result"
+      is_setup "$name" || skip_report "$name" "no result: the runner kept failing" "$out/report-noresult-$name.xml"
       break
     fi
     echo "$platform: $name: runner failure (attempt $attempt, $took s, $(runner_reason "$status" "$logged")); retrying on a fresh device"
@@ -171,6 +178,13 @@ for name in "${names[@]}"; do
   # A flow that really failed, or a runner that kept failing, stops the run, as Maestro's continueOnFailure: false did.
   if [ "$status" -ne 0 ]; then break; fi
 done
+if [ "$status" -ne 0 ]; then
+  for name in "${names[@]:$reached}"; do
+    is_setup "$name" && continue
+    [[ "$name" =~ ^[0-9][A-Za-z0-9-]*$ ]] || continue
+    skip_report "$name" "not run: an earlier flow in this shard failed" "$out/report-notrun-$name.xml"
+  done
+fi
 echo "$platform: maestro exited $status"
 # Flow names only (each flow gets a folder when it starts), so a hang shows where it stopped.
 for d in "$out"/maestro/*/*/; do [ -d "$d" ] && echo "$platform: started  $(basename "$d")"; done
