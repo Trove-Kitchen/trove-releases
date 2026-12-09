@@ -137,6 +137,21 @@ else
   names=(); for flow in "$src"/flows/[0-9]*.yaml; do names+=("$(basename "$flow" .yaml)"); done
 fi
 is_setup() { case " ${SETUP_FLOWS:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+# iPhone: the first Maestro run on a newly booted simulator often hangs while its XCTest driver comes up
+# (Dec 9: 01-sign-in timed out at 600 s on 2 of 3 shards on trove-app #747, and at 1200 s on both shards of
+# trove-releases #68's check, then passed on a fresh device in 3-4 minutes). Take that first run on a flow
+# that only opens the app, with a short limit; if it hangs, swap the device as a retry would. Not a result.
+if [ "$platform" = ios ]; then
+  warm="$RUNNER_TEMP/warmup"; mkdir -p "$warm/out"
+  printf 'appId: %s\n---\n- launchApp\n' "$app_id" > "$warm/00-warmup.yaml"
+  touch "$RUNNER_TEMP/private/maestro-$platform.log"
+  began=$SECONDS; logged=$(log_lines); keep_limit=$flow_limit; flow_limit=240
+  run_flow "$warm/00-warmup.yaml" "$warm/out"; warmed=$?
+  if [ "$warmed" -eq 0 ]; then echo "$platform: driver warm-up passed ($((SECONDS - began)) s)"
+  else echo "$platform: driver warm-up: $(runner_reason "$warmed" "$logged") after $((SECONDS - began)) s; using a fresh device"; fresh_device; fi
+  flow_limit=$keep_limit
+  cd "$out" || exit 0
+fi
 status=0; retried=0; reached=0
 for name in "${names[@]}"; do
   reached=$((reached + 1))
