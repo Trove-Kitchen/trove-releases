@@ -2,7 +2,7 @@
 flows' recipe link, and the plan rows that point at them, so each run imports
 into the same library instead of adding another copy, and every meal plan row
 and every public copy (community_recipes) and import record (import_attempts, the
-Profile import cards) older than an hour. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
+Profile import cards) older than an hour, and turn off the account's notices about other people's saves. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
 a copy another run is still using.
 
 Staging only (checks the project ref). Prints counts, never values.
@@ -20,8 +20,10 @@ STAGING_HOST = 'kcmldknrfijrhacnqwjx.supabase.co'
 DEFAULT_LINK = 'https://www.bbcgoodfood.com/recipes/easy-pancakes'
 
 
-def call(method, url, key, token=None, body=None):
+def call(method, url, key, token=None, body=None, prefer=None):
     headers = {'apikey': key, 'Authorization': f'Bearer {token or key}', 'Content-Type': 'application/json'}
+    if prefer:
+        headers['Prefer'] = prefer
     data = json.dumps(body).encode() if body is not None else None
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=30) as r:
         text = r.read().decode()
@@ -79,6 +81,14 @@ def main():
         call('DELETE', f'{base}/rest/v1/import_attempts?owner=eq.{owner}'
                        f'&started_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token)
     print(f'cleanup: removed {len(attempts)} earlier import record(s) of the test account')
+    # Shards run at once on the pool accounts, and one account saving the shared recipe sent the
+    # others a "… saved Easy pancakes" push mid-flow; a tap on its banner opened Recipe activity and
+    # failed 05g-plates (trove-app #747, Dec 9). These accounts only test, so the two notices about
+    # other people's saves stay off. No flow checks their values; reminders and imports are untouched.
+    call('POST', f'{base}/rest/v1/notice_prefs?on_conflict=user_id', key, token,
+         body={'user_id': session['user']['id'], 'your_save': 'off', 'friends': 'off'},
+         prefer='resolution=merge-duplicates,return=minimal')
+    print('cleanup: save and friends notices off for the test account')
     return 0
 
 
