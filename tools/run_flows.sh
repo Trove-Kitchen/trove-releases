@@ -172,7 +172,12 @@ for name in "${names[@]}"; do
   done
   if is_setup "$name"; then
     # Setup is no result of its own: drop it, but a failed one is recorded, since the shard's flows cannot run.
-    if [ "$status" -ne 0 ]; then fail_report "$name" "$out/report-setup-$name.xml"; echo "$platform: setup flow $name failed, so the rest of this shard did not run"; fi
+    if [ "$status" -ne 0 ]; then
+      fail_report "$name" "$out/report-setup-$name.xml"; echo "$platform: setup flow $name failed, so the rest of this shard did not run"
+      # Publish the failed setup's screenshots (the same flow's screenshots publish when it runs as a test),
+      # so the failure can be read; its commands and logs stay private.
+      (cd "$setup_out" && find maestro -type f -name '*.png' -exec cp --parents {} "$out/" \;) || true
+    fi
     rm -f "$setup_out/report-$name.xml"
   fi
   # A flow that really failed, or a runner that kept failing, stops the run, as Maestro's continueOnFailure: false did.
