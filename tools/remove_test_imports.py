@@ -1,7 +1,8 @@
 """Before a device run: remove the staging test account's earlier imports of the
 flows' recipe link, and the plan rows that point at them, so each run imports
 into the same library instead of adding another copy, and every meal plan row
-and every public copy (community_recipes) older than an hour. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
+and every public copy (community_recipes) and import record (import_attempts, the
+Profile import cards) older than an hour. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
 a copy another run is still using.
 
 Staging only (checks the project ref). Prints counts, never values.
@@ -68,6 +69,16 @@ def main():
         call('DELETE', f'{base}/rest/v1/community_recipes?owner=eq.{owner}'
                        f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token)
     print(f'cleanup: removed {len(public)} earlier public copy(ies) of the test account')
+    # Every import a flow starts leaves an import record, and a record that was never saved shows as
+    # a "Ready to review" or "Reading…" card at the top of Profile. Dozens piled up by Dec 9 and pushed
+    # the saved test recipe past the iPhone flows' 30 s scroll (05g-plates on trove-app #719). The
+    # owner-all policy lets the account delete its own records; as above, only those older than an hour.
+    attempts = call('GET', f'{base}/rest/v1/import_attempts?select=id&owner=eq.{owner}'
+                           f'&started_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
+    if attempts:
+        call('DELETE', f'{base}/rest/v1/import_attempts?owner=eq.{owner}'
+                       f'&started_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token)
+    print(f'cleanup: removed {len(attempts)} earlier import record(s) of the test account')
     return 0
 
 
