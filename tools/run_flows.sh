@@ -44,6 +44,11 @@ echo "$platform: setup before the first flow took $SECONDS s"
 # sometimes hangs (often while stopping a recording), and a hang should cost one attempt, not the whole job.
 # A healthy flow takes 1-5 minutes, driver startup included.
 flow_limit=600
+# The job's first Maestro run on iPhone also brings up its XCTest driver for the first time on this runner,
+# which took 389 s when it passed and passed 600 s twice on Dec 9 (trove-app #747); its retry on a fresh
+# device then took 134-271 s. Waiting is cheaper than a timeout and a retry, so that one run gets longer.
+first_limit=600; [ "$platform" = ios ] && first_limit=1200
+started=0
 # Runner failures (below) are retried on a fresh device: up to 2 retries for one flow, 4 for the whole run.
 # Flow failures (a report with a failed step) are never retried.
 flow_retries=2; run_retries=4
@@ -62,7 +67,7 @@ run_flow() {  # <flow file> <folder for its report, screenshots and recordings>
       for (1 .. 15) { last if waitpid($pid, 1) > 0; sleep 1 }  # 1 = WNOHANG
       kill "KILL", -$pid; waitpid $pid, 0; exit 142 };
     alarm $limit; waitpid $pid, 0; alarm 0;
-    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$flow_limit" maestro test "$1" \
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$limit" maestro test "$1" \
     --format junit --output "$dest/report-$name.xml" --test-output-dir "$dest/maestro" \
     -e APP_ID="$app_id" \
     -e TROVE_TEST_EMAIL="$TROVE_TEST_EMAIL" -e TROVE_TEST_PASSWORD="$TROVE_TEST_PASSWORD" \
@@ -80,7 +85,7 @@ runner_reason() {  # <maestro status> <log line the attempt started after>
   local classes
   classes="$(tail -n +"$(($2 + 1))" "$RUNNER_TEMP/private/maestro-$platform.log" \
     | grep -oE '([a-z][a-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*(Exception|Error|Timeout)' | sort -u | head -n 5 | paste -sd, - | sed 's/,/, /g')"
-  if [ "$1" -eq 142 ]; then printf 'timed out after %s s' "$flow_limit"; else printf 'maestro exited %s' "$1"; fi
+  if [ "$1" -eq 142 ]; then printf 'timed out after %s s' "$limit"; else printf 'maestro exited %s' "$1"; fi
   [ -n "$classes" ] && printf '; %s' "$classes"
   return 0
 }
@@ -151,6 +156,7 @@ for name in "${names[@]}"; do
   while :; do
     began=$SECONDS; logged=$(log_lines)
     logcat_start
+    if [ "$started" -eq 0 ]; then limit=$first_limit; else limit=$flow_limit; fi; started=1
     run_flow "$flow" "$dest"; status=$?
     logcat_save "$name" "$dest"
     took=$((SECONDS - began))
