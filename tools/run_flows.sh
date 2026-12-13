@@ -131,6 +131,13 @@ fail_report() {  # <flow stem> <report file>
 skip_report() {  # <flow stem> <why> <report file>
   printf '<testsuite name="skipped" tests="1" skipped="1"><testcase name="%s (%s)"><skipped message="%s"/></testcase></testsuite>\n' "$1" "$2" "$2" > "$3"
 }
+# iOS: the first attempt on a newly booted simulator hung until the 600 s limit in 41 of 53 iOS jobs
+# (Nov 30 to Dec 13), and passed on the retry after fresh_device. Restart it that way once up front:
+# under two minutes instead of ten.
+if [ "$platform" = ios ]; then
+  before=$SECONDS; fresh_device
+  echo "$platform: restarted the simulator before the first flow in $((SECONDS - before)) s"
+fi
 if [ -n "${FLOWS:-}" ]; then
   read -r -a names <<< "$FLOWS"
 else
