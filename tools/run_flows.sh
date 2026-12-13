@@ -131,6 +131,18 @@ fail_report() {  # <flow stem> <report file>
 skip_report() {  # <flow stem> <why> <report file>
   printf '<testsuite name="skipped" tests="1" skipped="1"><testcase name="%s (%s)"><skipped message="%s"/></testcase></testsuite>\n' "$1" "$2" "$2" > "$3"
 }
+# iOS: the first Maestro run on a runner hung until the 600 s limit in 41 of 53 iOS jobs (Nov 30 to
+# Dec 13) and the retry passed; restarting the simulator first did not help (Dec 13), so it is the first
+# Maestro run itself (likely its XCTest driver setup). Spend it on a throwaway launch capped at 240 s,
+# not on the first real flow. Its outcome is not reported as a flow; a failure gets a fresh device.
+if [ "$platform" = ios ]; then
+  before=$SECONDS; warm="$RUNNER_TEMP/warmup"; mkdir -p "$warm/out"
+  printf 'appId: %s\n---\n- launchApp\n' "$app_id" > "$warm/warmup.yaml"
+  saved_limit=$flow_limit; flow_limit=240
+  if run_flow "$warm/warmup.yaml" "$warm/out"; then warm_result=ready; else warm_result="failed ($?), fresh device"; fresh_device; fi
+  flow_limit=$saved_limit; cd "$out" || exit 0
+  echo "$platform: Maestro warm-up $warm_result in $((SECONDS - before)) s"
+fi
 if [ -n "${FLOWS:-}" ]; then
   read -r -a names <<< "$FLOWS"
 else
