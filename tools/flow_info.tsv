@@ -35,7 +35,7 @@ review-photo	import-and-collect	import-and-collect	150	90
 share-to-trove	-	sign-in	10	90
 tap-to-rate	import-and-collect	import-and-collect	150	90
 composer-photos	import-and-collect	-	130	10
-push-opens-recipe	-	-	20	20
+push-opens-recipe	sign-in	sign-in	60	40
 onboarding	sign-in	-	200	10
 first-screen	-	-	120	10	last
 google-sign-in	-	-	150	35	last
