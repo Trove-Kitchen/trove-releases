@@ -167,9 +167,9 @@ jobs:
           META_APP_ID: ${{ inputs.backend == 'production' && secrets.META_APP_ID || '' }}
           META_CLIENT_TOKEN: ${{ inputs.backend == 'production' && secrets.META_CLIENT_TOKEN || '' }}
           # Trove Plus (trove-app docs/plus-build-plan.md): RevenueCat's public iOS key (appl_...).
-          # Both backends: it is per store app, not per backend, and TestFlight purchases are
-          # sandbox. Empty (secret not set) = Plus stays off: no paywall, no Upgrade, no meter.
-          REVENUECAT_IOS_PUBLIC_KEY: ${{ secrets.REVENUECAT_IOS_PUBLIC_KEY }}
+          # Staging builds only until Samuel says Plus goes live: a key turns Plus on, and a production
+          # build is what reaches the stores. Store purchases in test builds are sandbox. Empty = Plus off.
+          REVENUECAT_IOS_PUBLIC_KEY: ${{ inputs.backend == 'staging' && secrets.REVENUECAT_IOS_PUBLIC_KEY || '' }}
         run: |
           echo "Backend: ${{ inputs.backend }}"
           # `a && b || c` falls back to production when a staging secret is

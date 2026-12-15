@@ -255,8 +255,9 @@ jobs:
           META_APP_ID: ${{ inputs.backend == 'production' && secrets.META_APP_ID || '' }}
           META_CLIENT_TOKEN: ${{ inputs.backend == 'production' && secrets.META_CLIENT_TOKEN || '' }}
           # Trove Plus (trove-app docs/plus-build-plan.md): RevenueCat's public Android key (goog_...).
-          # Both backends (per store app, not per backend). Empty (secret not set) = Plus stays off.
-          REVENUECAT_ANDROID_PUBLIC_KEY: ${{ secrets.REVENUECAT_ANDROID_PUBLIC_KEY }}
+          # Staging builds only until Samuel says Plus goes live: a key turns Plus on, and a production
+          # build is what reaches the stores. Store purchases in test builds are sandbox. Empty = Plus off.
+          REVENUECAT_ANDROID_PUBLIC_KEY: ${{ inputs.backend == 'staging' && secrets.REVENUECAT_ANDROID_PUBLIC_KEY || '' }}
         run: |
           echo "Backend: $BACKEND"
           # `a && b || c` falls back to production when a staging secret is empty.
