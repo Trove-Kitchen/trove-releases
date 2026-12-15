@@ -254,6 +254,9 @@ jobs:
           POSTHOG_HOST: ${{ inputs.backend == 'production' && secrets.POSTHOG_HOST || '' }}
           META_APP_ID: ${{ inputs.backend == 'production' && secrets.META_APP_ID || '' }}
           META_CLIENT_TOKEN: ${{ inputs.backend == 'production' && secrets.META_CLIENT_TOKEN || '' }}
+          # Trove Plus (trove-app docs/plus-build-plan.md): RevenueCat's public Android key (goog_...).
+          # Both backends (per store app, not per backend). Empty (secret not set) = Plus stays off.
+          REVENUECAT_ANDROID_PUBLIC_KEY: ${{ secrets.REVENUECAT_ANDROID_PUBLIC_KEY }}
         run: |
           echo "Backend: $BACKEND"
           # `a && b || c` falls back to production when a staging secret is empty.
@@ -273,7 +276,7 @@ jobs:
           keys = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "UPLOAD_STORE_FILE",
                   "UPLOAD_STORE_PASSWORD", "UPLOAD_KEY_ALIAS", "UPLOAD_KEY_PASSWORD",
                   "AMAZON_ASSOCIATES_TAG", "POSTHOG_PROJECT_KEY", "POSTHOG_HOST",
-                  "META_APP_ID", "META_CLIENT_TOKEN"]
+                  "META_APP_ID", "META_CLIENT_TOKEN", "REVENUECAT_ANDROID_PUBLIC_KEY"]
           with open("local.properties", "w", encoding="utf-8") as f:
               f.write(f"sdk.dir={esc(os.environ['ANDROID_HOME'])}\n")
               for k in keys:
@@ -281,6 +284,7 @@ jobs:
           os.chmod("local.properties", 0o600)
           print("Wrote local.properties")
           print("PostHog:", "on" if os.environ.get("POSTHOG_PROJECT_KEY", "").strip() else "off (no key in this build)")
+          print("Trove Plus (RevenueCat):", "on" if os.environ.get("REVENUECAT_ANDROID_PUBLIC_KEY", "").strip() else "off (no key in this build)")
           print("Amazon Associates tag:", "set" if os.environ.get("AMAZON_ASSOCIATES_TAG", "").strip() else "not set (links untagged)")
           PY
 

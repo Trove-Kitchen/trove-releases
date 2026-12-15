@@ -166,6 +166,10 @@ jobs:
           POSTHOG_HOST: ${{ inputs.backend == 'production' && secrets.POSTHOG_HOST || '' }}
           META_APP_ID: ${{ inputs.backend == 'production' && secrets.META_APP_ID || '' }}
           META_CLIENT_TOKEN: ${{ inputs.backend == 'production' && secrets.META_CLIENT_TOKEN || '' }}
+          # Trove Plus (trove-app docs/plus-build-plan.md): RevenueCat's public iOS key (appl_...).
+          # Both backends: it is per store app, not per backend, and TestFlight purchases are
+          # sandbox. Empty (secret not set) = Plus stays off: no paywall, no Upgrade, no meter.
+          REVENUECAT_IOS_PUBLIC_KEY: ${{ secrets.REVENUECAT_IOS_PUBLIC_KEY }}
         run: |
           echo "Backend: ${{ inputs.backend }}"
           # `a && b || c` falls back to production when a staging secret is
@@ -196,11 +200,13 @@ jobs:
           text += setting("AMAZON_ASSOCIATES_TAG", os.environ.get("AMAZON_ASSOCIATES_TAG", "").strip())
           for name in ("POSTHOG_PROJECT_KEY", "POSTHOG_HOST", "META_APP_ID", "META_CLIENT_TOKEN"):
               text += setting(name, os.environ.get(name, "").strip())
+          text += setting("REVENUECAT_IOS_PUBLIC_KEY", os.environ.get("REVENUECAT_IOS_PUBLIC_KEY", "").strip())
           open("Munch/Supabase.xcconfig", "w", encoding="utf-8").write(text)
           print("Wrote Munch/Supabase.xcconfig")
           print("Amazon Associates tag:", "set" if os.environ.get("AMAZON_ASSOCIATES_TAG", "").strip() else "not set (links untagged)")
           print("PostHog:", "on" if os.environ.get("POSTHOG_PROJECT_KEY", "").strip() else "off (no key in this build)")
           print("Meta attribution:", "on" if os.environ.get("META_APP_ID", "").strip() and os.environ.get("META_CLIENT_TOKEN", "").strip() else "off")
+          print("Trove Plus (RevenueCat):", "on" if os.environ.get("REVENUECAT_IOS_PUBLIC_KEY", "").strip() else "off (no key in this build)")
           PY
 
       - name: Point the project at the checked-out grocery package

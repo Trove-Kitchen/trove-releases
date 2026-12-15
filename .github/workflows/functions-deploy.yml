@@ -13,7 +13,9 @@ name: Trove functions deploy
 # - The function's own tests (deno test) run first; a failing test stops the deploy.
 # - JWT checks follow each function's header comment: delete-account checks the
 #   caller's JWT; push-dispatch, signup-alert and zoho-user-sync are called with a
-#   dispatch secret, not a JWT, so they deploy with --no-verify-jwt.
+#   dispatch secret, not a JWT, so they deploy with --no-verify-jwt. revenuecat-webhook is
+#   called by RevenueCat with its own Authorization header (checked against the function
+#   secret REVENUECAT_WEBHOOK_AUTH), so it deploys with --no-verify-jwt too.
 # - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
 #   token, set by the local lane). The project is chosen from the target here, never
 #   from a secret, so a staging run can't reach production.
@@ -36,7 +38,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account]
+        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -72,7 +74,7 @@ jobs:
             *) echo "unknown target"; exit 1 ;;
           esac
           case "$fn" in
-            push-dispatch|signup-alert|zoho-user-sync) jwt=off ;;
+            push-dispatch|signup-alert|zoho-user-sync|revenuecat-webhook) jwt=off ;;
             delete-account) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac

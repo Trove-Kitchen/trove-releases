@@ -452,6 +452,10 @@ jobs:
 
       - name: Build the app for the simulator against staging
         working-directory: ${{ runner.temp }}/trove-source
+        # Trove Plus keys are deliberately NOT passed here (REVENUECAT_IOS_PUBLIC_KEY and
+        # REVENUECAT_ANDROID_PUBLIC_KEY exist in trove-device-tests). A key turns Plus on, which adds the
+        # paywall, Upgrade rows and the usage meter to screens the flows assert on. Add them
+        # once flows cover Plus.
         run: |
           mkdir -p "$RUNNER_TEMP/private"
           python3 -I - <<'PY'
