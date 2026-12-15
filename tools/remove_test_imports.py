@@ -2,7 +2,7 @@
 flows' recipe link, and the plan rows that point at them, so each run imports
 into the same library instead of adding another copy, and every meal plan row
 and every public copy (community_recipes) and import record (import_attempts, the
-Profile import cards) older than an hour, and turn off the account's notices about other people's saves. Only rows older than an hour go: the iPhone, Android and web runs can overlap, and none may delete
+Profile import cards) older than three hours, and turn off the account's notices about other people's saves. Only rows older than three hours go: the iPhone, Android and web runs can overlap, and none may delete
 a copy another run is still using.
 
 Staging only (checks the project ref). Prints counts, never values.
@@ -41,7 +41,7 @@ def main():
                    body={'email': os.environ['TROVE_TEST_EMAIL'], 'password': os.environ['TROVE_TEST_PASSWORD']})
     token = session['access_token']
     owner = urllib.parse.quote(session['user']['id'], safe='')
-    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).isoformat(timespec='seconds')
     rows = call('GET', f'{base}/rest/v1/recipes?select=id&owner=eq.{owner}&source_url=eq.{urllib.parse.quote(link, safe="")}'
                        f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
     ids = [r['id'] for r in rows]
@@ -53,7 +53,7 @@ def main():
     # The account exists for these runs only. Every run plans the test recipe again, and plan
     # rows that point at other copies (a community card, a cook-from copy) outlived the step
     # above, so the plan and grocery list kept growing until the iPhone's main thread stalled
-    # after sign-in (trove-app #453, Nov 3). Rows older than an hour go, whatever they point at.
+    # after sign-in (trove-app #453, Nov 3). Rows older than three hours go, whatever they point at.
     old = call('GET', f'{base}/rest/v1/meal_plan_items?select=id&owner=eq.{owner}'
                       f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
     if old:
@@ -64,7 +64,7 @@ def main():
     # private recipe above doesn't touch it. 242 copies of one recipe piled up on staging by
     # Dec 7 and filled the phones' 250-newest community window, hiding every cuisine shelf.
     # The owner-delete policy lets the account delete its own public rows. As above, only rows
-    # older than an hour, and only this account's: a run's own copy stays for the flows using it.
+    # older than three hours, and only this account's: a run's own copy stays for the flows using it.
     public = call('GET', f'{base}/rest/v1/community_recipes?select=id&owner=eq.{owner}'
                          f'&created_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
     if public:
@@ -74,7 +74,7 @@ def main():
     # Every import a flow starts leaves an import record, and a record that was never saved shows as
     # a "Ready to review" or "Reading…" card at the top of Profile. Dozens piled up by Dec 9 and pushed
     # the saved test recipe past the iPhone flows' 30 s scroll (05g-plates on trove-app #719). The
-    # owner-all policy lets the account delete its own records; as above, only those older than an hour.
+    # owner-all policy lets the account delete its own records; as above, only those older than three hours.
     attempts = call('GET', f'{base}/rest/v1/import_attempts?select=id&owner=eq.{owner}'
                            f'&started_at=lt.{urllib.parse.quote(cutoff, safe="")}', key, token) or []
     if attempts:
