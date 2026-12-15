@@ -2,8 +2,9 @@ name: Trove database ops
 
 # Runs one reviewed file from trove-app against trove-staging or trove production:
 # a migration (supabase/migrations/NNNN_*.sql), a content script
-# (docs/content/featured-collections/*.sql) or the expired-photo repair
-# (services/enrichment/mirror-covers.mjs). This is how the cloud lane, which holds
+# (docs/content/featured-collections/*.sql), the expired-photo repair
+# (services/enrichment/mirror-covers.mjs) or one of the two profile and link backfills
+# (services/enrichment/backfill-google-photos.mjs, backfill-tiktok-links.mjs). This is how the cloud lane, which holds
 # no database credentials, gets database work done: it dispatches this workflow
 # and the credentials stay in this repository's environments.
 #
@@ -38,6 +39,13 @@ name: Trove database ops
 # - This log is public. It prints the outcome, psql's ERROR lines and the
 #   repair's totals. It never prints query results, row contents or recipe titles.
 #
+# backfill-google-photos copies the Google picture of onboarded Google accounts that have no photo
+# onto Trove's storage and fills profiles.photo_url / handles.avatar_url where empty.
+# backfill-tiktok-links replaces TikTok share links on saved recipes with the canonical video link.
+# Both change data, so a production apply always needs `reviewed: true` (Samuel's Approve in
+# `trove-production`); their dry runs need no approval. Both print counts only: no emails, ids,
+# handles or links. Neither calls the video resolver, so they pass it no credential.
+#
 # Preview scripts (docs/content/featured-collections/preview-*.sql) print a secret
 # token, so they are refused here and stay with the local lane.
 #
@@ -66,7 +74,7 @@ on:
         required: true
         default: migration
         type: choice
-        options: [migration, content, batch, mirror-covers, mirror-blocked-covers]
+        options: [migration, content, batch, mirror-covers, mirror-blocked-covers, backfill-google-photos, backfill-tiktok-links]
       path:
         description: 'For migration and content: the file, e.g. supabase/migrations/0012_recipe_saves_privacy.sql. For batch: several migration or content files, space separated, run in that order in one transaction (one approval)'
         required: false
@@ -178,6 +186,9 @@ jobs:
               [ -z "$path" ] || { echo "$task takes no path"; exit 1; }
               [ -z "$after" ] || [[ "$after" =~ ^[A-Za-z0-9_-]{1,200}$ ]] \
                 || { echo "after must be a row id"; exit 1; } ;;
+            backfill-google-photos|backfill-tiktok-links)
+              [ -z "$path" ] || { echo "$task takes no path"; exit 1; }
+              [ -z "$after" ] || { echo "$task takes no after"; exit 1; } ;;
             *) echo "unknown task"; exit 1 ;;
           esac
           [ -z "$sha" ] || [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be a full 40-character commit"; exit 1; }
@@ -220,7 +231,7 @@ jobs:
           token: ${{ steps.source-token.outputs.token }}
 
       - name: Run the SQL file
-        if: inputs.task != 'mirror-covers' && inputs.task != 'mirror-blocked-covers'
+        if: inputs.task == 'migration' || inputs.task == 'content' || inputs.task == 'batch'
         working-directory: ${{ runner.temp }}/trove-source
         env:
           DB_URL: ${{ secrets.TROVE_DB_URL }}
@@ -261,7 +272,7 @@ jobs:
           fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: inputs.task == 'mirror-covers' || inputs.task == 'mirror-blocked-covers'
+        if: inputs.task == 'mirror-covers' || inputs.task == 'mirror-blocked-covers' || inputs.task == 'backfill-google-photos' || inputs.task == 'backfill-tiktok-links'
         with:
           node-version: '22'
 
@@ -299,6 +310,34 @@ jobs:
           rm -f "$log"
           exit $status
 
+      - name: Backfill profile photos or TikTok links
+        if: inputs.task == 'backfill-google-photos' || inputs.task == 'backfill-tiktok-links'
+        working-directory: ${{ runner.temp }}/trove-source/services/enrichment
+        env:
+          SUPABASE_URL: ${{ secrets.TROVE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.TROVE_SUPABASE_SERVICE_ROLE_KEY }}
+          APPLY: ${{ inputs.apply }}
+          TASK: ${{ inputs.task }}
+        run: |
+          case "$TASK" in
+            backfill-google-photos) script=backfill-google-photos.mjs ;;
+            backfill-tiktok-links) script=backfill-tiktok-links.mjs ;;
+            *) echo "unknown task"; exit 1 ;;
+          esac
+          [ -f "$script" ] || { echo "$script is not in trove-app at this commit."; exit 1; }
+          args=()
+          [ "$APPLY" = "true" ] && args+=(--apply)
+          log="$RUNNER_TEMP/backfill.log"
+          set +e
+          node "$script" "${args[@]}" > "$log" 2>&1
+          status=$?
+          set -e
+          # The scripts print counts only (no emails, ids, handles, links or titles), so the log is safe to show.
+          head -n 40 "$log" | cut -c1-400
+          [ $status -eq 0 ] || echo "$script exited with status $status."
+          rm -f "$log"
+          exit $status
+
       - name: Remove private source
         if: always()
-        run: rm -rf "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/psql.log" "$RUNNER_TEMP/mirror.log"
+        run: rm -rf "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/psql.log" "$RUNNER_TEMP/mirror.log" "$RUNNER_TEMP/backfill.log"
