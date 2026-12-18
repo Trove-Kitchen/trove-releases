@@ -20,6 +20,8 @@ name: Trove functions deploy
 #   x-resolver-media-token, function secret RESOLVER_MEDIA_TOKEN), so it deploys with --no-verify-jwt too.
 #   creator-request-alert is called by a database trigger with a dispatch secret
 #   (CREATOR_REQUEST_ALERT_DISPATCH_SECRET), like signup-alert, so it deploys with --no-verify-jwt too.
+#   share-key checks its own callers (a user JWT for mint and revoke, x-resolver-media-token for
+#   resolve, trove-app 0047 and supabase/functions/share-key), so it deploys with --no-verify-jwt too.
 # - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
 #   token, set by the local lane). The project is chosen from the target here, never
 #   from a secret, so a staging run can't reach production.
@@ -42,7 +44,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert]
+        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -78,7 +80,7 @@ jobs:
             *) echo "unknown target"; exit 1 ;;
           esac
           case "$fn" in
-            push-dispatch|signup-alert|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert) jwt=off ;;
+            push-dispatch|signup-alert|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key) jwt=off ;;
             delete-account) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac
