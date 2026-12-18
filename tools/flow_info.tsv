@@ -12,7 +12,8 @@
 # last     "last" for a flow that signs the app out (or clears the app's data, which signs it out): it runs
 #          after every other flow of its shard. It need not sign in itself.
 #
-# Updated Dec 9 for every flow in trove-app main plus 05g-import-loading (branch import-loading-phones). Seconds
+# Updated Dec 9 for every flow in trove-app main plus 05g-import-loading (branch import-loading-phones); import-facebook and
+# import-threads added Dec 18 (trove-app #811, times est. from its first targeted run). Seconds
 # for flows added since Dec 3 are estimates (marked est.) until a sharded run reports their times.
 #
 # flow	needs_ios	needs_android	secs_ios	secs_android	last
@@ -36,6 +37,8 @@ share-to-trove	-	sign-in	10	90
 tap-to-rate	import-and-collect	import-and-collect	150	90
 composer-photos	import-and-collect	-	130	10
 push-opens-recipe	sign-in	sign-in	60	40
+import-facebook	sign-in	sign-in	180	150
+import-threads	sign-in	sign-in	180	150
 onboarding	sign-in	-	200	10
 first-screen	-	-	120	10	last
 google-sign-in	-	-	150	35	last
