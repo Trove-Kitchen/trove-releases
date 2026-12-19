@@ -22,6 +22,9 @@ name: Trove functions deploy
 #   (CREATOR_REQUEST_ALERT_DISPATCH_SECRET), like signup-alert, so it deploys with --no-verify-jwt too.
 #   share-key checks its own callers (a user JWT for mint and revoke, x-resolver-media-token for
 #   resolve, trove-app 0047 and supabase/functions/share-key), so it deploys with --no-verify-jwt too.
+#   kroger-token is called by the Android app with the signed-in user's JWT (it also checks the
+#   caller with Auth getUser and refuses anonymous users), so it keeps the gateway's JWT check, like
+#   delete-account. Its function secrets: KROGER_CLIENT_ID, KROGER_CLIENT_SECRET, KROGER_REDIRECT_URI.
 # - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
 #   token, set by the local lane). The project is chosen from the target here, never
 #   from a secret, so a staging run can't reach production.
@@ -44,7 +47,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key]
+        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -81,7 +84,7 @@ jobs:
           esac
           case "$fn" in
             push-dispatch|signup-alert|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key) jwt=off ;;
-            delete-account) jwt=on ;;
+            delete-account|kroger-token) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac
           [ -z "$sha" ] || [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be a full 40-character commit"; exit 1; }
