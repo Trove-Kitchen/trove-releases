@@ -1,0 +1,177 @@
+name: Kaia share recording
+# Records the TikTok-style feed → share → More → Trove flow for Kaia's short (Samuel, Dec 19): the
+# Share Lab prototype from samuelalake/swiftui-lab (read with SWIFTUI_LAB_DEPLOY_KEY), and Trove built
+# from trove-app with trove-commerce, against staging only (tools/require_staging.sh), signed in as
+# the trove-device-tests account.
+#
+# This repo is public, so nothing private leaves the runner readable: builds and the test run log to
+# a private folder that is deleted, the job prints only pass/fail lines, and the video leaves only
+# encrypted to the age recipient given at dispatch (the requester keeps the private key).
+on:
+  workflow_dispatch:
+    inputs:
+      lab_ref:
+        description: swiftui-lab branch with the recording
+        default: kaia-quietfryday
+      trove_ref:
+        description: trove-app branch, tag or commit to build Trove from
+        default: main
+      test:
+        description: The ShareFlowRecording test to record
+        default: testShareSheetRead
+        type: choice
+        options: [testShareSheetRead]
+      age_recipient:
+        description: age public key (age1…) the video is encrypted to
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaia-share-recording
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: trove-device-tests
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      RESOLVER_BASE_URL: ${{ secrets.RESOLVER_BASE_URL }}
+      TROVE_TEST_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
+      TROVE_TEST_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check the inputs
+        env:
+          LAB_REF: ${{ inputs.lab_ref }}
+          RECIPIENT: ${{ inputs.age_recipient }}
+        run: |
+          [[ "$LAB_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ ]] || { echo "lab_ref must be a branch"; exit 1; }
+          [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]] || { echo "age_recipient must be an age public key"; exit 1; }
+
+      - name: Staging only
+        run: tools/require_staging.sh
+
+      - name: Mint a read-only token for the source
+        id: source-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app,trove-commerce
+          permission-contents: read
+
+      - id: source
+        uses: ./.github/actions/fetch-source
+        with:
+          ref: ${{ inputs.trove_ref }}
+          token: ${{ steps.source-token.outputs.token }}
+          with_commerce: 'true'
+
+      - name: Clone swiftui-lab
+        env:
+          DEPLOY_KEY: ${{ secrets.SWIFTUI_LAB_DEPLOY_KEY }}
+          LAB_REF: ${{ inputs.lab_ref }}
+        run: |
+          [ -n "$DEPLOY_KEY" ] || { echo "No SWIFTUI_LAB_DEPLOY_KEY"; exit 1; }
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/lab_key"
+          lab="$RUNNER_TEMP/lab"
+          GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/lab_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone -q --depth 1 --branch "$LAB_REF" git@github.com:samuelalake/swiftui-lab.git "$lab"
+          rm -f "$RUNNER_TEMP/lab_key"
+          echo "swiftui-lab $(git -C "$lab" rev-parse --short HEAD)"
+
+      - name: Tools
+        run: |
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$xc" ] || { echo "No Xcode 26 on this runner"; exit 1; }
+          sudo xcode-select -s "$xc/Contents/Developer"
+          xcodebuild -version
+          brew install xcodegen ffmpeg age > /dev/null
+
+      # Node 24 runs scripts/trove-import.mts (it clears the account's earlier copy of the link) as is.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Build Trove for the simulator against staging
+        working-directory: ${{ runner.temp }}/trove-source
+        run: |
+          mkdir -p "$RUNNER_TEMP/private"
+          python3 -I - <<'PY'
+          import os
+          # xcconfig treats // as a comment, so URLs are split with $(SLASH).
+          s = lambda k: f"{k} = {os.environ[k].replace('//', '$(SLASH)$(SLASH)')}\n"
+          open("Munch/Supabase.xcconfig", "w").write(
+              "SLASH = /\n" + s("SUPABASE_URL") + s("SUPABASE_ANON_KEY") + s("RESOLVER_BASE_URL"))
+          PY
+          # Ad hoc signing so the app group and Keychain work (as device-tests.yml builds it).
+          xcodebuild -workspace Munch.xcworkspace -scheme Munch -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            build > "$RUNNER_TEMP/private/trove-build.log" 2>&1 \
+            || { echo "The Trove simulator build failed; run Trove iOS compile for the errors."; exit 1; }
+          app="$(find "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$app" ] || { echo "The build left no app"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/lab/SimApps"
+          cp -R "$app" "$RUNNER_TEMP/lab/SimApps/Trove.app"
+          echo "Trove build passed"
+
+      - name: Build the helper apps and stage the feed media
+        working-directory: ${{ runner.temp }}/lab
+        run: |
+          mkdir -p Media
+          cp MediaSources/*/* Media/
+          scripts/build-sim-apps.sh > "$RUNNER_TEMP/private/helpers.log" 2>&1 \
+            || { echo "The helper app build failed"; exit 1; }
+          ls SimApps
+
+      - name: Record
+        working-directory: ${{ runner.temp }}/lab
+        env:
+          TROVE_SRC: ${{ runner.temp }}/trove-source
+          TROVE_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
+          TROVE_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
+          # Made up: the staging video service's demo fixture answers it (trove-app#849).
+          SHARE_LINK: https://www.tiktok.com/@quietfryday/video/7584019302847561729
+          TEST: ${{ inputs.test }}
+        run: |
+          status=0
+          scripts/record-share-flow.sh recordings/share-flow.mp4 > "$RUNNER_TEMP/private/record.log" 2>&1 || status=$?
+          # Only verdicts, test failure reasons (UI waits; secrets are masked) and counts leave the log.
+          grep -E "Test Case .*(passed|failed)|\*\* TEST .*\*\*|ShareFlowRecording\.swift:[0-9]+: error|^reset: removed|^recorded " \
+            "$RUNNER_TEMP/private/record.log" | sed -E 's#^.*/(ShareFlowRecording\.swift)#\1#' | cut -c1-300 || true
+          [ -f recordings/share-flow.mp4 ] && echo "video $(stat -f %z recordings/share-flow.mp4) bytes"
+          exit "$status"
+
+      - name: Encrypt the video
+        if: always()
+        working-directory: ${{ runner.temp }}/lab
+        env:
+          RECIPIENT: ${{ inputs.age_recipient }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          [ -f recordings/share-flow.mp4 ] || { echo "No video to encrypt"; exit 0; }
+          age -r "$RECIPIENT" -o "$RUNNER_TEMP/out/share-flow.mp4.age" recordings/share-flow.mp4
+          ls -l "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: kaia-share-recording-encrypted
+          path: ${{ runner.temp }}/out/*.age
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Remove private source, logs and the video
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/lab" "$RUNNER_TEMP/private" \
+            "$RUNNER_TEMP/derived" "$RUNNER_TEMP/out" "$RUNNER_TEMP/lab_key"
