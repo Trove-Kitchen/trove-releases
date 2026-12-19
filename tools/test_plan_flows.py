@@ -32,6 +32,15 @@ class Selection(unittest.TestCase):
             r = plan(p, "all")
             self.assertEqual(owned(r), sorted(pf.key_of(f) for f in FILES))
 
+    def test_recording_flows_run_only_by_name(self):
+        files = FILES + ["90-rec-kaia-import"]
+        every = sorted(pf.key_of(f) for f in FILES)
+        self.assertEqual(owned(plan("ios", "all", files=files)), every)
+        self.assertEqual(owned(plan("ios", changed=["flows/90-rec-kaia-import.yaml"], files=files)), every)
+        r = plan("ios", "rec-kaia-import", files=files)
+        self.assertEqual(owned(r), ["rec-kaia-import"])
+        self.assertEqual(r["shards"][0]["run"], ["sign-in", "rec-kaia-import"])
+
     def test_prerequisites_run_first_and_are_not_reported(self):
         r = plan("ios", changed=["Munch/PlateViews.swift"])
         self.assertEqual(owned(r), ["plates"])

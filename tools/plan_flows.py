@@ -128,8 +128,15 @@ def closure(key: str, info: dict[str, Info], platform: str, have: set[str]) -> s
     return out
 
 
+def footage(key: str) -> bool:
+    """A recording flow (trove-app flows/90-rec-*.yaml): ad footage, not a test, so it runs only when asked for by name."""
+    return key.startswith("rec-")
+
+
 def select(mode, platform, have, info, table, changed):
     """(keys selected, [reason lines]) for one platform."""
+    named = mode and mode.strip() not in ("all", "affected")
+    have = set(have) if named else {k for k in have if not footage(k)}
     allkeys = sorted(have)
     mode = (mode or "affected").strip()
     if mode == "all":

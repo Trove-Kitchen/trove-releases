@@ -170,6 +170,13 @@ for name in "${names[@]}"; do
     fresh_device
     attempt=$((attempt + 1)); retried=$((retried + 1))
   done
+  # A recording flow (90-rec-*, footage for ads): where and when each touch landed, read from Maestro's private
+  # log (numbers only, tools/taps.py), for the editors. 402x874 pt is the iPhone 16 Pro the iOS job creates.
+  if [[ "$name" == *-rec-* ]] && [ "$platform" = ios ] && [ "$status" -eq 0 ]; then
+    log="$(ls -t "$HOME"/.maestro/tests/*/maestro.log "$dest"/maestro/*/maestro.log 2> /dev/null | head -1)"
+    if [ -n "$log" ]; then python3 -I "$tools/taps.py" "$log" 402 874 > "$dest/taps-$name.json" || rm -f "$dest/taps-$name.json"
+    else echo "$platform: $name: no Maestro log, so no taps file"; fi
+  fi
   if is_setup "$name"; then
     # Setup is no result of its own: drop it, but a failed one is recorded, since the shard's flows cannot run.
     if [ "$status" -ne 0 ]; then

@@ -49,6 +49,10 @@ LOGCAT = re.compile(r"logcat-[0-9A-Za-z_-]+\.log")
 # test password being typed (tools/previewable.py). Parts of one recording ("01-sign-in", "01-sign-in--2") join.
 PREVIEW_NAME = re.compile(r"[A-Za-z0-9_-]+")
 PREVIEW_MAX = 8 * 1024 * 1024
+# Recordings made as footage (trove-app flows/90-rec-*.yaml, startRecording: rec-...) are published at full size
+# at a constant 30 fps (the simulator records a variable rate), with the flow's taps file (tools/taps.py): editors cut ads from them.
+FOOTAGE = re.compile(r"rec-[A-Za-z0-9_-]+")
+FOOTAGE_MAX = 90 * 1024 * 1024
 
 
 def temp() -> Path:
@@ -159,19 +163,26 @@ def previews(src: Path, dest: Path) -> list[Path]:
             parts.setdefault(name.split("--")[0], []).append(found[0])
     made = []
     for key, files in sorted(parts.items()):
-        out = dest / "previews" / f"{key}.mp4"
+        footage = bool(FOOTAGE.fullmatch(key))
+        out = dest / ("footage" if footage else "previews") / f"{key}.mp4"
         out.parent.mkdir(parents=True, exist_ok=True)
         inputs = [a for f in files for a in ("-i", str(f))]
-        joined = "".join(f"[{i}:v]scale=360:-2,fps=12,setsar=1[v{i}];" for i in range(len(files)))
+        size = "fps=30,setsar=1" if footage else "scale=360:-2,fps=12,setsar=1"
+        joined = "".join(f"[{i}:v]{size}[v{i}];" for i in range(len(files)))
         graph = joined + "".join(f"[v{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=1:a=0[out]"
+        quality = ["-preset", "slow", "-crf", "16"] if footage else ["-preset", "veryfast", "-crf", "32"]
         result = subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[out]",
-                                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "32", "-pix_fmt", "yuv420p",
+                                 "-c:v", "libx264", *quality, "-pix_fmt", "yuv420p",
                                  "-movflags", "+faststart", "-an", str(out)], capture_output=True)
-        if result.returncode or not out.is_file() or out.stat().st_size > PREVIEW_MAX:
+        if result.returncode or not out.is_file() or out.stat().st_size > (FOOTAGE_MAX if footage else PREVIEW_MAX):
             out.unlink(missing_ok=True)
             print(f"preview {key}: not made")
             continue
         made.append(out)
+        taps = sorted(src.rglob(f"taps-*{key}.json")) if footage else []
+        if taps:
+            shutil.copyfile(taps[0], out.with_suffix(".taps.json"))
+            made.append(out.with_suffix(".taps.json"))
     return made
 
 

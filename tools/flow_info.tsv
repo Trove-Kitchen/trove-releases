@@ -42,3 +42,7 @@ import-threads	sign-in	sign-in	180	150
 onboarding	sign-in	-	200	10
 first-screen	-	-	120	10	last
 google-sign-in	-	-	150	35	last
+# Recording flows (90-rec-*): ad footage, run only by name (flows=rec-...), never by all or affected.
+rec-kaia-import	sign-in	-	150	10
+rec-kaia-plan	add-to-meal-plan	-	60	10
+rec-kaia-grocery	add-to-meal-plan	-	70	10
