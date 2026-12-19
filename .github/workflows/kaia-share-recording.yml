@@ -2,7 +2,12 @@ name: Kaia share recording
 # Records the TikTok-style feed → share → More → Trove flow for Kaia's short (Samuel, Dec 19): the
 # Share Lab prototype from samuelalake/swiftui-lab (read with SWIFTUI_LAB_DEPLOY_KEY), and Trove built
 # from trove-app with trove-commerce, against staging only (tools/require_staging.sh), signed in as
-# the trove-device-tests account.
+# Kaia Lune's STAGING account (@kaialune, "Kaia Lune", her own photo), so Saved by shows her, not a
+# test account's initials. That account needs no secret of its own: its email is the device-test
+# account's address with +kaialune, and its password is an HMAC of the device-test password (both
+# recorded in Bitwarden `trove` as TROVE_STAGING_KAIA_EMAIL / TROVE_STAGING_KAIA_PASSWORD; rotating
+# TROVE_TEST_PASSWORD means resetting Kaia's password on staging to the new derived value).
+# account=device-tests signs in as the trove-device-tests account instead, as take 1 did.
 #
 # This repo is public, so nothing private leaves the runner readable: builds and the test run log to
 # a private folder that is deleted, the job prints only pass/fail lines, and the video leaves only
@@ -21,6 +26,11 @@ on:
         default: testShareSheetRead
         type: choice
         options: [testShareSheetRead]
+      account:
+        description: Staging account Trove is signed in as
+        default: kaialune
+        type: choice
+        options: [kaialune, device-tests]
       age_recipient:
         description: age public key (age1…) the video is encrypted to
         required: true
@@ -56,6 +66,26 @@ jobs:
 
       - name: Staging only
         run: tools/require_staging.sh
+
+      # Masked before anything else can print them; only the sign-in's HTTP status is shown.
+      - name: Recording account
+        env:
+          ACCOUNT: ${{ inputs.account }}
+        run: |
+          if [ "$ACCOUNT" = kaialune ]; then
+            email="$(python3 -I -c 'import os; l, d = os.environ["TROVE_TEST_EMAIL"].split("@", 1); print(l.split("+")[0] + "+kaialune@" + d)')"
+            password="$(python3 -I -c 'import hashlib, hmac, os; print("K1-" + hmac.new(os.environ["TROVE_TEST_PASSWORD"].encode(), b"trove-staging kaialune recording", hashlib.sha256).hexdigest()[:40])')"
+          else
+            email="$TROVE_TEST_EMAIL"; password="$TROVE_TEST_PASSWORD"
+          fi
+          echo "::add-mask::$email"
+          echo "::add-mask::$password"
+          { echo "TROVE_EMAIL=$email"; echo "TROVE_PASSWORD=$password"; } >> "$GITHUB_ENV"
+          body="$(EMAIL="$email" PASSWORD="$password" python3 -I -c 'import json, os; print(json.dumps({"email": os.environ["EMAIL"], "password": os.environ["PASSWORD"]}))')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' "${SUPABASE_URL//\$()/}/auth/v1/token?grant_type=password" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H 'Content-Type: application/json' --data-binary "$body")"
+          echo "$ACCOUNT sign-in: HTTP $code"
+          [ "$code" = 200 ] || exit 1
 
       - name: Mint a read-only token for the source
         id: source-token
@@ -137,8 +167,6 @@ jobs:
         working-directory: ${{ runner.temp }}/lab
         env:
           TROVE_SRC: ${{ runner.temp }}/trove-source
-          TROVE_EMAIL: ${{ secrets.TROVE_TEST_EMAIL }}
-          TROVE_PASSWORD: ${{ secrets.TROVE_TEST_PASSWORD }}
           # Made up: the staging video service's demo fixture answers it (trove-app#849).
           SHARE_LINK: https://www.tiktok.com/@quietfryday/video/7584019302847561729
           TEST: ${{ inputs.test }}
