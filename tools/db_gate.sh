@@ -6,7 +6,7 @@
 #   production apply, not reviewed   -> trove-production-db, the guard ENFORCES, and only if every file is
 #                                       a migration that is on trove-app main and was applied, unchanged, on
 #                                       staging by a successful db-ops run. Otherwise it stops and says why.
-# Every non-SQL task (mirror-covers, mirror-blocked-covers, backfill-google-photos, backfill-tiktok-links)
+# Every non-SQL task (mirror-covers, mirror-blocked-covers, backfill-google-photos, backfill-tiktok-links, catalog-steps)
 # changes data, so a production apply of any of them stops here until it is dispatched with reviewed: true.
 # Needs: TARGET TASK FILES APPLY REVIEWED SHA; APP_TOKEN (trove-app read) and RUNS_TOKEN (this repo's
 # actions: read) only for an unreviewed production apply. Prints environment= and guard= for GITHUB_OUTPUT.

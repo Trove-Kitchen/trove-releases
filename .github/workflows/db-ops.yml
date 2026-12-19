@@ -49,6 +49,14 @@ name: Trove database ops
 # Preview scripts (docs/content/featured-collections/preview-*.sql) print a secret
 # token, so they are refused here and stay with the local lane.
 #
+# catalog-steps (services/enrichment/catalog-steps.mjs, Samuel, Dec 19) gives the @trove catalog
+# recipes with no directions the steps from one read of each source page, through the target's
+# resolver (POST /import/page, the website import's own path), one page every 3 seconds, signed in
+# as @trove. It writes payload.instructions only. Its dry run reads no page. It changes data, so a
+# production apply needs `reviewed: true`. The resolver is the target's own (TROVE_RESOLVER_BASE_URL,
+# or the target's public Railway host when that secret isn't set). It prints counts only, and per-site
+# counts; a run that stops at its time limit prints the row id to pass as `after`.
+#
 # mirror-blocked-covers runs the same script with --blocked: it copies photos on other
 # sites whose server tells browsers not to show them elsewhere (goya.es), so the web can.
 #
@@ -74,7 +82,7 @@ on:
         required: true
         default: migration
         type: choice
-        options: [migration, content, batch, mirror-covers, mirror-blocked-covers, backfill-google-photos, backfill-tiktok-links]
+        options: [migration, content, batch, mirror-covers, mirror-blocked-covers, backfill-google-photos, backfill-tiktok-links, catalog-steps]
       path:
         description: 'For migration and content: the file, e.g. supabase/migrations/0012_recipe_saves_privacy.sql. For batch: several migration or content files, space separated, run in that order in one transaction (one approval)'
         required: false
@@ -94,7 +102,7 @@ on:
         required: false
         type: string
       after:
-        description: 'mirror-covers only: resume after this row id (the --after the last run printed)'
+        description: 'mirror-covers and catalog-steps only: resume after this row id (the after the last run printed)'
         required: false
         type: string
 
@@ -149,7 +157,8 @@ jobs:
     needs: gate
     runs-on: ubuntu-24.04
     environment: ${{ needs.gate.outputs.environment }}
-    timeout-minutes: 30
+    # catalog-steps reads up to a few hundred pages, one every 3 seconds, and stops itself at 70 minutes.
+    timeout-minutes: ${{ inputs.task == 'catalog-steps' && 90 || 30 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -182,7 +191,7 @@ jobs:
                 [[ "$(basename "$f")" != preview-* ]] || { echo "Preview scripts print a secret token; the local lane runs them."; exit 1; }
               done
               [ "$n" -ge 1 ] && [ "$n" -le 10 ] || { echo "batch takes 1 to 10 files"; exit 1; } ;;
-            mirror-covers|mirror-blocked-covers)
+            mirror-covers|mirror-blocked-covers|catalog-steps)
               [ -z "$path" ] || { echo "$task takes no path"; exit 1; }
               [ -z "$after" ] || [[ "$after" =~ ^[A-Za-z0-9_-]{1,200}$ ]] \
                 || { echo "after must be a row id"; exit 1; } ;;
@@ -272,7 +281,7 @@ jobs:
           fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: inputs.task == 'mirror-covers' || inputs.task == 'mirror-blocked-covers' || inputs.task == 'backfill-google-photos' || inputs.task == 'backfill-tiktok-links'
+        if: inputs.task == 'mirror-covers' || inputs.task == 'mirror-blocked-covers' || inputs.task == 'backfill-google-photos' || inputs.task == 'backfill-tiktok-links' || inputs.task == 'catalog-steps'
         with:
           node-version: '22'
 
@@ -338,6 +347,32 @@ jobs:
           rm -f "$log"
           exit $status
 
+      - name: Read the catalog recipes' steps
+        if: inputs.task == 'catalog-steps'
+        working-directory: ${{ runner.temp }}/trove-source/services/enrichment
+        env:
+          SUPABASE_URL: ${{ secrets.TROVE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.TROVE_SUPABASE_SERVICE_ROLE_KEY }}
+          # The target's own resolver: its sign-in check reads the same Supabase project.
+          RESOLVER_BASE_URL: ${{ secrets.TROVE_RESOLVER_BASE_URL || (inputs.target == 'production' && 'https://trove-video-resolver-production.up.railway.app' || 'https://trove-video-resolver-staging.up.railway.app') }}
+          APPLY: ${{ inputs.apply }}
+          AFTER: ${{ inputs.after }}
+        run: |
+          [ -f catalog-steps.mjs ] || { echo "catalog-steps.mjs is not in trove-app at this commit."; exit 1; }
+          args=()
+          [ "$APPLY" = "true" ] && args+=(--apply)
+          [ -n "$AFTER" ] && args+=(--after "$AFTER")
+          log="$RUNNER_TEMP/catalog-steps.log"
+          set +e
+          node catalog-steps.mjs "${args[@]}" > "$log" 2>&1
+          status=$?
+          set -e
+          # The script prints counts only (per site at most): no titles or links, so the log is safe to show.
+          head -n 60 "$log" | cut -c1-400
+          [ $status -eq 0 ] || echo "catalog-steps.mjs exited with status $status."
+          rm -f "$log"
+          exit $status
+
       - name: Remove private source
         if: always()
-        run: rm -rf "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/psql.log" "$RUNNER_TEMP/mirror.log" "$RUNNER_TEMP/backfill.log"
+        run: rm -rf "$RUNNER_TEMP/trove-source" "$RUNNER_TEMP/psql.log" "$RUNNER_TEMP/mirror.log" "$RUNNER_TEMP/backfill.log" "$RUNNER_TEMP/catalog-steps.log"
