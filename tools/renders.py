@@ -50,7 +50,7 @@ LOGCAT = re.compile(r"logcat-[0-9A-Za-z_-]+\.log")
 PREVIEW_NAME = re.compile(r"[A-Za-z0-9_-]+")
 PREVIEW_MAX = 8 * 1024 * 1024
 # Recordings made as footage (trove-app flows/90-rec-*.yaml, startRecording: rec-...) are published at full size
-# and frame rate, as the simulator recorded them, with the flow's taps file (tools/taps.py): editors cut ads from them.
+# at a constant 30 fps (the simulator records a variable rate), with the flow's taps file (tools/taps.py): editors cut ads from them.
 FOOTAGE = re.compile(r"rec-[A-Za-z0-9_-]+")
 FOOTAGE_MAX = 90 * 1024 * 1024
 
@@ -167,7 +167,7 @@ def previews(src: Path, dest: Path) -> list[Path]:
         out = dest / ("footage" if footage else "previews") / f"{key}.mp4"
         out.parent.mkdir(parents=True, exist_ok=True)
         inputs = [a for f in files for a in ("-i", str(f))]
-        size = "setsar=1" if footage else "scale=360:-2,fps=12,setsar=1"
+        size = "fps=30,setsar=1" if footage else "scale=360:-2,fps=12,setsar=1"
         joined = "".join(f"[{i}:v]{size}[v{i}];" for i in range(len(files)))
         graph = joined + "".join(f"[v{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=1:a=0[out]"
         quality = ["-preset", "slow", "-crf", "16"] if footage else ["-preset", "veryfast", "-crf", "32"]

@@ -77,7 +77,9 @@ def main(argv: list[str]) -> None:
     width, height = int(argv[2]), int(argv[3])
     with open(argv[1], errors="replace") as f:
         found = touches(f, width, height)
-    json.dump({"screen": {"width": width, "height": height, "unit": "pt"}, "recordings": found}, sys.stdout, indent=1)
+    json.dump({"screen": {"width": width, "height": height, "unit": "pt"},
+               "timing": "approximate: times come from the test log, which can run several seconds ahead of the video; check against the frames",
+               "recordings": found}, sys.stdout, indent=1)
     sys.stdout.write("\n")
 
 
