@@ -12,14 +12,14 @@ name: Trove functions deploy
 #   `sha`. The function is picked from a fixed list, never typed in.
 # - The function's own tests (deno test) run first; a failing test stops the deploy.
 # - JWT checks follow each function's header comment: delete-account checks the
-#   caller's JWT; push-dispatch, signup-alert and zoho-user-sync are called with a
+#   caller's JWT; push-dispatch and zoho-user-sync are called with a
 #   dispatch secret, not a JWT, so they deploy with --no-verify-jwt. revenuecat-webhook is
 #   called by RevenueCat with its own Authorization header (checked against the function
 #   secret REVENUECAT_WEBHOOK_AUTH), so it deploys with --no-verify-jwt too.
 #   resolver-media is called only by the video resolver with its own shared secret (header
 #   x-resolver-media-token, function secret RESOLVER_MEDIA_TOKEN), so it deploys with --no-verify-jwt too.
 #   creator-request-alert is called by a database trigger with a dispatch secret
-#   (CREATOR_REQUEST_ALERT_DISPATCH_SECRET), like signup-alert, so it deploys with --no-verify-jwt too.
+#   (CREATOR_REQUEST_ALERT_DISPATCH_SECRET), like push-dispatch, so it deploys with --no-verify-jwt too.
 #   share-key checks its own callers (a user JWT for mint and revoke, x-resolver-media-token for
 #   resolve, trove-app 0047 and supabase/functions/share-key), so it deploys with --no-verify-jwt too.
 #   kroger-token is called by the Android app with the signed-in user's JWT (it also checks the
@@ -47,7 +47,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, signup-alert, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token]
+        options: [push-dispatch, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -83,7 +83,7 @@ jobs:
             *) echo "unknown target"; exit 1 ;;
           esac
           case "$fn" in
-            push-dispatch|signup-alert|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key) jwt=off ;;
+            push-dispatch|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key) jwt=off ;;
             delete-account|kroger-token) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac
