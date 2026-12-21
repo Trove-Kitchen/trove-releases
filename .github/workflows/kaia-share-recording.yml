@@ -140,11 +140,11 @@ jobs:
           brew install cameroncooke/axe/axe > /dev/null 2>&1 && echo "axe $(axe --version 2>/dev/null | head -1)" || echo "axe: not installed"
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q pillow numpy
-          if ! command -v axe > /dev/null; then
-            brew tap facebook/fb > /dev/null && brew install facebook/fb/idb-companion > /dev/null || true
-            "$RUNNER_TEMP/venv/bin/pip" install -q fb-idb || true
-            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-          fi
+          # idb too: the driver falls back to it for swipes and taps AXe refuses.
+          { brew tap facebook/fb > /dev/null 2>&1 && brew install facebook/fb/idb-companion > /dev/null 2>&1; } \
+            && echo "idb_companion installed" || echo "idb_companion: not installed"
+          "$RUNNER_TEMP/venv/bin/pip" install -q fb-idb > /dev/null 2>&1 && echo "fb-idb installed" || echo "fb-idb: not installed"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       # Node 24 runs scripts/trove-import.mts (it clears the account's earlier copy of the link) as is.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
