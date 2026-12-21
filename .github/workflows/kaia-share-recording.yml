@@ -17,7 +17,7 @@ on:
     inputs:
       lab_ref:
         description: swiftui-lab branch with the recording
-        default: kaia-quietfryday
+        default: kaia-share-fast
       trove_ref:
         description: trove-app branch, tag or commit to build Trove from
         default: main
@@ -173,8 +173,9 @@ jobs:
         run: |
           status=0
           scripts/record-share-flow.sh recordings/share-flow.mp4 > "$RUNNER_TEMP/private/record.log" 2>&1 || status=$?
-          # Only verdicts, test failure reasons (UI waits; secrets are masked) and counts leave the log.
-          grep -E "Test Case .*(passed|failed)|\*\* TEST .*\*\*|ShareFlowRecording\.swift:[0-9]+: error|^reset: removed|^recorded " \
+          # Only verdicts, test failure reasons (UI waits; secrets are masked), counts and step names
+          # with their seconds (scripts/share-taps.py) leave the log.
+          grep -E "Test Case .*(passed|failed)|\*\* TEST .*\*\*|ShareFlowRecording\.swift:[0-9]+: error|^reset: removed|^recorded |^(step|warm|take|taps:|warm:) " \
             "$RUNNER_TEMP/private/record.log" | sed -E 's#^.*/(ShareFlowRecording\.swift)#\1#' | cut -c1-300 || true
           [ -f recordings/share-flow.mp4 ] && echo "video $(stat -f %z recordings/share-flow.mp4) bytes"
           exit "$status"
@@ -188,6 +189,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           [ -f recordings/share-flow.mp4 ] || { echo "No video to encrypt"; exit 0; }
           age -r "$RECIPIENT" -o "$RUNNER_TEMP/out/share-flow.mp4.age" recordings/share-flow.mp4
+          # The tap log (scripts/share-taps.py): every tap and screen in video time.
+          if [ -f recordings/share-flow.taps.json ]; then
+            age -r "$RECIPIENT" -o "$RUNNER_TEMP/out/share-flow.taps.json.age" recordings/share-flow.taps.json
+          fi
           ls -l "$RUNNER_TEMP/out"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
