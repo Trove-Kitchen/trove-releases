@@ -7,7 +7,9 @@ go only to the trove-app pull request.
 
   report.py xcode  <build.log> <out.md>        compiler errors from xcodebuild/swift
   report.py junit  <results dir> <out.md>      failing tests from JUnit XML
-  report.py screens <screens.json> <out.md>    a table of a device run's screenshots (renders.py)
+  report.py screens <screens.json> <out.md> [flow keys]
+                                               the screenshots of the pull request's flows (renders.py,
+                                               plan_flows.py pr_flows); the rest as one link
   report.py post   <title> <out.md> <pr> <sha> [verdict]
                                                comment on Trove-Kitchen/trove-app#<pr>; the verdict
                                                is "failed" when out.md has any text, unless given
@@ -61,8 +63,25 @@ def junit(results: str, out: str) -> int:
     return failed
 
 
-def screens(listing: str, out: str) -> int:
-    """One row per screenshot name, a column per platform, images from the private trove-renders.
+MAX_INLINE = 30
+KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,80}")
+STEM = re.compile(r"[0-9]+[a-z]?-([a-z0-9][a-z0-9-]*)")
+
+
+def flow_key(name: str, stems: dict[str, str]) -> str:
+    """A screenshot folder's flow key: the flow's file stem from the run's summary (renders.py), without its
+    order prefix, as tools/plan_flows.py keys flows; else the flow's name in lower case with dashes."""
+    m = STEM.fullmatch(stems.get(name, ""))
+    return m.group(1) if m else re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def screens(listing: str, out: str, affected: str | None = None) -> int:
+    """The screenshots of the flows the pull request affects, a column per platform, images from the private
+    trove-renders; every other screenshot of the run is one link to the run's folder there.
+
+    affected: the pull request's flow keys (tools/plan_flows.py pr_flows, space or comma separated; empty for
+    none). Left out when the pull request's flows are not known: then every flow counts. At most MAX_INLINE
+    images are inlined (GitHub stops loading a page's private images well before 100).
 
     Only people who can open trove-renders see the images; the paths name flows and screenshots,
     which the public log already prints.
@@ -74,32 +93,77 @@ def screens(listing: str, out: str) -> int:
         print("No trove-renders commit; no screenshots to post.")
         return 0
     platforms = ["android", "ios", "web"]
-    by_name: dict[str, dict[str, str]] = {}
+    stems: dict[str, str] = {}
+    flows = data.get("flows") if isinstance(data.get("flows"), dict) else {}
+    for by_name in flows.values():
+        if isinstance(by_name, dict):
+            stems.update({str(k): str(v) for k, v in by_name.items()})
+    wanted = None if affected is None else {k for k in re.split(r"[,\s]+", affected) if KEY.fullmatch(k)}
+    # flow key -> (flow name, {screenshot name -> {platform -> path}})
+    by_flow: dict[str, tuple[str, dict[str, dict[str, str]]]] = {}
+    folders: set[str] = set()
+    total = 0
     for shot in data.get("shots", []):
         path, platform = str(shot.get("path", "")), str(shot.get("platform", ""))
         if platform not in platforms or not re.fullmatch(r"[A-Za-z0-9 ._/()-]+\.png", path):
             continue
-        name = Path(path).stem
-        by_name.setdefault(name, {})[platform] = path
-    used = [p for p in platforms if any(p in row for row in by_name.values())]
-    if not by_name:
+        parts = path.split("/")
+        if len(parts) < 4 or ".." in parts:
+            continue
+        total += 1
+        folders.add("/".join(parts[:2]))
+        flow = parts[-3] if len(parts) >= 3 and parts[-2] == "takeScreenshot" else ""
+        key = flow_key(flow, stems) if flow else ""
+        entry = by_flow.setdefault(key, (flow, {}))
+        entry[1].setdefault(Path(path).stem, {})[platform] = path
+    if not total:
         Path(out).write_text("", encoding="utf-8")
         print("No screenshots in this run.")
         return 0
-    base = f"https://github.com/Trove-Kitchen/trove-renders/blob/{commit}/"
+    blob = f"https://github.com/Trove-Kitchen/trove-renders/blob/{commit}/"
+    # The run's folder (device-tests/<date>-<sha>): what the shots' paths share.
+    folder = os.path.commonpath(sorted(folders)) if len({f.split("/")[0] for f in folders}) == 1 else ""
+    tree = f"https://github.com/Trove-Kitchen/trove-renders/tree/{commit}/" + urllib.parse.quote(folder)
     labels = {"android": "Android", "ios": "iPhone", "web": "Web"}
-    lines = ["| Screenshot | " + " | ".join(labels[p] for p in used) + " |",
-             "|---|" + "---|" * len(used)]
-    for name in sorted(by_name):
-        cells = []
-        for p in used:
-            path = by_name[name].get(p)
-            url = base + urllib.parse.quote(path) + "?raw=true" if path else ""
-            cells.append(f'<img src="{url}" width="200">' if path else "–")
-        lines.append(f"| `{name}` | " + " | ".join(cells) + " |")
-    Path(out).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{len(by_name)} screenshot(s)")
-    return len(by_name)
+    keys = [k for k in by_flow if k and (wanted is None or k in wanted)]
+    # File order: the flow's stem (00-, 01-, 05b-, ...), then its name.
+    keys.sort(key=lambda k: (stems.get(by_flow[k][0], "~"), by_flow[k][0]))
+    lines: list[str] = []
+    inlined = left = 0
+    full = False
+    for key in keys:
+        name, shots = by_flow[key]
+        used = [p for p in platforms if any(p in row for row in shots.values())]
+        rows = []
+        for shot in sorted(shots):
+            cells = [shots[shot].get(p) for p in used]
+            n = sum(1 for c in cells if c)
+            if full or inlined + n > MAX_INLINE:
+                full = True
+                left += n
+                continue
+            inlined += n
+            rows.append(f"| `{shot}` | " + " | ".join(
+                f'<img src="{blob + urllib.parse.quote(c)}?raw=true" width="200">' if c else "–" for c in cells) + " |")
+        if rows:
+            lines += [f"**{name}** (`{key}`)", "",
+                      "| Screenshot | " + " | ".join(labels[p] for p in used) + " |", "|---|" + "---|" * len(used),
+                      *rows, ""]
+    other = total - inlined - left
+    if wanted is not None and not keys:
+        lines.append(f"This pull request affects none of this run's flows: [{total} screenshot{'s' if total != 1 else ''} "
+                     f"from other flows]({tree}).")
+    else:
+        more = []
+        if left:
+            more.append(f"[{left} more screenshot{'s' if left != 1 else ''} from this pull request's flows]({tree}) "
+                        f"(over the {MAX_INLINE}-image limit)")
+        if other:
+            more.append(f"[{other} more screenshot{'s' if other != 1 else ''} from other flows]({tree})")
+        lines.append("\n\n".join(more))
+    Path(out).write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    print(f"{total} screenshot(s): {inlined} inlined from {len(keys)} flow(s), {total - inlined} linked")
+    return total
 
 
 LANG_NAMES = {"en": "English", "de": "German", "fr": "French", "es": "Spanish (Latin America)", "es-ES": "Spanish (Spain)",
