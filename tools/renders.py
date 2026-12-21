@@ -391,7 +391,10 @@ def publish(kind: str, sha: str, sealed_dir: str) -> None:
              # (rel starts with the platform: "ios/store/de/01-….png")
              or (kind == "store-screenshots" and (rel.split("/", 1)[-1].startswith("store/") and rel.lower().endswith(".png")
                                                   or rel.split("/", 1)[-1].startswith("preview/") and rel.lower().endswith(".mp4")))]
-    (temp() / "renders-screens.json").write_text(json.dumps({"commit": commit, "shots": shots}))
+    # Each flow's file stem by its name (the screenshot folders are named for the flow), so report.py screens can
+    # find the pull request's flows (plan_flows.py keys).
+    flows = {s["platform"]: {str(f.get("flow", "")): str(f.get("file") or "") for f in s["flows"]} for s in summaries}
+    (temp() / "renders-screens.json").write_text(json.dumps({"commit": commit, "shots": shots, "flows": flows}))
 
     # Recordings: the sealed archives, still encrypted, as release assets.
     gh = "https://api.github.com"

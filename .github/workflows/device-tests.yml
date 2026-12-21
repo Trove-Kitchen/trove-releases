@@ -12,6 +12,10 @@ name: Trove device tests
 # code runs everything), "all", or flow keys. A shard whose flows need the imported recipe signs in and imports
 # first (flow prerequisites: tools/flow_info.tsv). See tools/plan_flows.py.
 #
+# The pull request comment inlines the screenshots of the flows the pull request affects (the same mapping, worked
+# out whenever pr_number is given, even for flows=all or named flows), at most 30 images; every other screenshot
+# is one link to the run's folder in trove-renders (tools/report.py screens).
+#
 # Accounts: a pool of six, TROVE_TEST_EMAIL_1..6 / TROVE_TEST_PASSWORD_1..6, in two lanes of three. A run takes
 # lane (pr_number % 2) + 1 (accounts 1-3 or 4-6), each shard on its own account. If the pool is empty or
 # incomplete for the lane, the run falls back to the single TROVE_TEST_EMAIL / TROVE_TEST_PASSWORD account and
@@ -89,6 +93,8 @@ jobs:
       android_count: ${{ steps.plan.outputs.android_count }}
       ios_matrix: ${{ steps.plan.outputs.ios_matrix }}
       android_matrix: ${{ steps.plan.outputs.android_matrix }}
+      pr_flows_known: ${{ steps.plan.outputs.pr_flows_known }}
+      pr_flows: ${{ steps.plan.outputs.pr_flows }}
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -167,7 +173,7 @@ jobs:
 
       - name: Mint a token that can only read the pull request's base
         id: pr-token
-        if: inputs.pr_number != '' && (inputs.flows == '' || inputs.flows == 'affected')
+        if: inputs.pr_number != ''
         continue-on-error: true
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
@@ -184,14 +190,15 @@ jobs:
           TROVE_CI_PR_TOKEN: ${{ steps.pr-token.outputs.token }}
         run: python3 -I -S -B tools/changed_files.py base "$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")"
 
-      # Counts only. The file names stay in $RUNNER_TEMP/plan and are matched to globs in memory.
+      # Counts only. The file names stay in $RUNNER_TEMP/plan and are matched to globs in memory. With a pull
+      # request the changed files are read whatever `flows` is: they also pick the screenshots for its comment.
       - name: Read trove-app's flows and the pull request's changed files
         env:
           TROVE_CI_TOKEN: ${{ steps.source-token.outputs.token }}
           SHA: ${{ steps.sha.outputs.sha }}
           BASE: ${{ steps.base.outputs.base }}
         run: |
-          if [ "$(jq -r '.inputs.flows // "affected"' "$GITHUB_EVENT_PATH")" = affected ] && [ -n "$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")" ]; then
+          if [ -n "$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")" ]; then
             python3 -I -S -B tools/changed_files.py files "$BASE" "$SHA" "$RUNNER_TEMP/plan"
           else
             python3 -I -S -B tools/changed_files.py files "" "$SHA" "$RUNNER_TEMP/plan"
@@ -656,8 +663,9 @@ jobs:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: python3 -I tools/renders.py publish device-tests "$SHA" "$RUNNER_TEMP/sealed"
 
-      # The screenshots go to the trove-app pull request as a table of images from the private trove-renders;
-      # only people who can open trove-renders see them. Nothing here is printed.
+      # The screenshots of the flows the pull request affects go to the trove-app pull request as a table of
+      # images from the private trove-renders (at most 30); the rest of the run is one link to its folder there.
+      # Only people who can open trove-renders see them. Nothing here is printed but counts.
       - name: Mint a token that can only comment on the trove-app pull request
         id: comment-token
         if: steps.found.outputs.any == 'true' && inputs.pr_number != ''
@@ -675,10 +683,17 @@ jobs:
           TROVE_PR_COMMENT_TOKEN: ${{ steps.comment-token.outputs.token }}
           SHA: ${{ needs.resolve.outputs.sha }}
           VERDICT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failed' || 'passed' }}
+          PR_FLOWS_KNOWN: ${{ needs.resolve.outputs.pr_flows_known }}
+          PR_FLOWS: ${{ needs.resolve.outputs.pr_flows }}
         run: |
           pr="$(jq -r '.inputs.pr_number // ""' "$GITHUB_EVENT_PATH")"
           [[ "$pr" =~ ^[0-9]{1,6}$ ]] || { echo "pr_number must be a number"; exit 1; }
-          python3 -I tools/report.py screens "$RUNNER_TEMP/renders-screens.json" "$RUNNER_TEMP/screens.md"
+          # Without the pull request's diff every flow counts as its own (still at most 30 images).
+          if [ "$PR_FLOWS_KNOWN" = true ]; then
+            python3 -I tools/report.py screens "$RUNNER_TEMP/renders-screens.json" "$RUNNER_TEMP/screens.md" "$PR_FLOWS"
+          else
+            python3 -I tools/report.py screens "$RUNNER_TEMP/renders-screens.json" "$RUNNER_TEMP/screens.md"
+          fi
           python3 -I tools/report.py post "Device tests" "$RUNNER_TEMP/screens.md" "$pr" "$SHA" "$VERDICT"
 
       - name: Remove decrypted files

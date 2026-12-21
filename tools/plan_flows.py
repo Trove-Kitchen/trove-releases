@@ -16,7 +16,9 @@ account; a shard that owns a flow whose prerequisites are in another shard runs 
 setup, which only the shard's logs show. Shards are balanced by the estimated seconds in flow_info.tsv.
 
 Prints the plan and writes, when GITHUB_OUTPUT is set: ios_matrix, android_matrix (strategy matrices),
-ios_count, android_count and any. Matrix rows: shard, label, account, flows (run order, file stems),
+ios_count, android_count, any, and pr_flows_known / pr_flows: when --changed was read, the flow keys the
+pull request's changed files map to ("affected", on the planned platforms) whatever --flows asked to run, so
+the pull request comment shows those flows' screenshots (tools/report.py screens). Matrix rows: shard, label, account, flows (run order, file stems),
 setup (the stems in flows that are setup only).
 """
 
@@ -245,6 +247,18 @@ def split(selected, needs_of, info, platform, max_shards, min_gain):
     return best
 
 
+def pr_flows(platforms, have_stems, info, table, changed):
+    """The flow keys the pull request's changed files map to on the planned platforms, or None without a diff."""
+    if changed is None:
+        return None
+    have = {key_of(s) for s in have_stems}
+    keys = set()
+    for p in PLATFORMS:
+        if platforms in ("both", p):
+            keys |= set(select("affected", p, have, info, table, changed)[0])
+    return sorted(keys)
+
+
 def plan_platform(platform, args, have_stems, info, table, changed):
     have = {key_of(s): s for s in have_stems}
     stems = dict(have)
@@ -339,6 +353,11 @@ def main(argv=None):
     out = {f"{p}_matrix": matrix(results[p]) for p in PLATFORMS}
     out.update({f"{p}_count": str(len(results[p]["shards"])) for p in PLATFORMS})
     out["any"] = "true" if any(results[p]["shards"] for p in PLATFORMS) else "false"
+    mine = pr_flows(args.platforms, stems, info, table, changed)
+    out["pr_flows_known"] = "false" if mine is None else "true"
+    out["pr_flows"] = " ".join(mine or [])
+    if mine is not None:
+        print(f"pull request's flows (screenshots on the comment): {', '.join(mine) or 'none'}")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             for k, v in out.items():
