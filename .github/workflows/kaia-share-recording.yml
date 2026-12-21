@@ -34,6 +34,16 @@ on:
       age_recipient:
         description: age public key (age1…) the video is encrypted to
         required: true
+      driver:
+        description: Who drives the take (host = scripts/share-drive.py, touches and screenshot checks; xcuitest = the test)
+        default: host
+        type: choice
+        options: [host, xcuitest]
+      trove_configuration:
+        description: Trove's build configuration (Release loads the share extension faster)
+        default: Release
+        type: choice
+        options: [Release, Debug]
 
 permissions:
   contents: read
@@ -125,6 +135,16 @@ jobs:
           sudo xcode-select -s "$xc/Contents/Developer"
           xcodebuild -version
           brew install xcodegen ffmpeg age > /dev/null
+          # The host driver (scripts/share-drive.py): AXe for touches (idb if AXe won't install), and
+          # Pillow and numpy for its screenshot checks, in a venv.
+          brew install cameroncooke/axe/axe > /dev/null 2>&1 && echo "axe $(axe --version 2>/dev/null | head -1)" || echo "axe: not installed"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q pillow numpy
+          if ! command -v axe > /dev/null; then
+            brew tap facebook/fb > /dev/null && brew install facebook/fb/idb-companion > /dev/null || true
+            "$RUNNER_TEMP/venv/bin/pip" install -q fb-idb || true
+            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          fi
 
       # Node 24 runs scripts/trove-import.mts (it clears the account's earlier copy of the link) as is.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -133,6 +153,8 @@ jobs:
 
       - name: Build Trove for the simulator against staging
         working-directory: ${{ runner.temp }}/trove-source
+        env:
+          CONFIGURATION: ${{ inputs.trove_configuration }}
         run: |
           mkdir -p "$RUNNER_TEMP/private"
           python3 -I - <<'PY'
@@ -143,16 +165,16 @@ jobs:
               "SLASH = /\n" + s("SUPABASE_URL") + s("SUPABASE_ANON_KEY") + s("RESOLVER_BASE_URL"))
           PY
           # Ad hoc signing so the app group and Keychain work (as device-tests.yml builds it).
-          xcodebuild -workspace Munch.xcworkspace -scheme Munch -configuration Debug \
+          xcodebuild -workspace Munch.xcworkspace -scheme Munch -configuration "$CONFIGURATION" \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             build > "$RUNNER_TEMP/private/trove-build.log" 2>&1 \
             || { echo "The Trove simulator build failed; run Trove iOS compile for the errors."; exit 1; }
-          app="$(find "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
+          app="$(find "$RUNNER_TEMP/derived/Build/Products/$CONFIGURATION-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)"
           [ -n "$app" ] || { echo "The build left no app"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lab/SimApps"
           cp -R "$app" "$RUNNER_TEMP/lab/SimApps/Trove.app"
-          echo "Trove build passed"
+          echo "Trove build passed ($CONFIGURATION)"
 
       - name: Build the helper apps and stage the feed media
         working-directory: ${{ runner.temp }}/lab
@@ -170,12 +192,14 @@ jobs:
           # Made up: the staging video service's demo fixture answers it (trove-app#849).
           SHARE_LINK: https://www.tiktok.com/@quietfryday/video/7584019302847561729
           TEST: ${{ inputs.test }}
+          DRIVER: ${{ inputs.driver }}
+          DRIVE_PY: ${{ runner.temp }}/venv/bin/python3
         run: |
           status=0
           scripts/record-share-flow.sh recordings/share-flow.mp4 > "$RUNNER_TEMP/private/record.log" 2>&1 || status=$?
           # Only verdicts, test failure reasons (UI waits; secrets are masked), counts and step names
           # with their seconds (scripts/share-taps.py) leave the log.
-          grep -E "Test Case .*(passed|failed)|\*\* TEST .*\*\*|ShareFlowRecording\.swift:[0-9]+: error|^reset: removed|^recorded |^(step|warm|take|taps:|warm:) " \
+          grep -E "Test Case .*(passed|failed)|\*\* TEST .*\*\*|ShareFlowRecording\.swift:[0-9]+: error|^reset: removed|^recorded |^(step|warm|take|taps:|warm:|drive:|drive-warm:|check:) " \
             "$RUNNER_TEMP/private/record.log" | sed -E 's#^.*/(ShareFlowRecording\.swift)#\1#' | cut -c1-300 || true
           [ -f recordings/share-flow.mp4 ] && echo "video $(stat -f %z recordings/share-flow.mp4) bytes"
           exit "$status"
