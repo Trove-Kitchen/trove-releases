@@ -131,9 +131,10 @@ jobs:
           FN: ${{ steps.inputs.outputs.function }}
         run: |
           [ -f "$FN/index.ts" ] || { echo "$FN is not in trove-app at this commit."; exit 1; }
+          # Tests may read the checked-out source only (equipment-offers checks its catalog copy against content/).
           if ls "$FN"/*.test.ts > /dev/null 2>&1; then
             log="$RUNNER_TEMP/deno.log"
-            if deno test --quiet --allow-env --allow-net=localhost "$FN"/ > "$log" 2>&1; then
+            if deno test --quiet --allow-env --allow-net=localhost --allow-read="$RUNNER_TEMP/trove-source" "$FN"/ > "$log" 2>&1; then
               echo "tests: passed ($(grep -cE '\.\.\. ok' "$log" || echo 0) ok)"
             else
               # Public log: test names, TypeScript error codes and file:line only, never source lines.
