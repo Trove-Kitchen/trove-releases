@@ -511,6 +511,11 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # At most two iOS shards ask for a Mac at once. With both lanes running, three shards each plus
+      # the builds asked for more macOS runners than were free, and GitHub cancelled the shards that
+      # waited too long ("not acquired by Runner ... even after multiple attempts"; trove-app #869,
+      # #871, #875, #883 on Dec 22). A third shard starts when one of the first two finishes.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.resolve.outputs.ios_matrix) }}
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
