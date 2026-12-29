@@ -34,6 +34,7 @@ Being public costs nothing here because there is no source and no readable secre
 | **Trove Android** (`android-play.yml`) | Linux | `trove-android` for the release job | `bundleRelease` builds and meets Play's 16 KB page rule; signs and sends to the Play **internal** track when `dry_run` is off |
 | **Trove database ops** (`db-ops.yml`) | Linux | `trove-staging`, or `trove-production` (approval required) | Runs one trove-app migration, content script or the expired-photo repair against staging or production. Dry run by default |
 | **Trove import eval** (`import-eval.yml`) | Linux | `trove-evals` | Compares the import gate and step check with TypeSafe's Jev on the trove-dev-sessions training set; counts, latencies and cost only. `dry` needs no key |
+| **Trove release cut** (`release-cut.yml`) | Linux | `trove-testflight` and `trove-android` (read store numbers only) | The Friday cut: tags `v<version>` on trove-app main, creates the GitHub release, opens the notes pull request and starts TestFlight and Play internal builds. Dry run by default; see below |
 
 The check workflows (iOS compile, Android unit tests, web tests, video resolver container) take a trove-app `ref` and, optionally, a trove-app `pr_number`. They are built for agents that have no Mac: dispatch one at a branch and read the result. A pull request that changes a check workflow, `fetch-source` or `tools/report.py` runs that check once against trove-app `main`.
 
@@ -49,6 +50,17 @@ trove-app runs no Actions of its own. `check-schedule.yml` runs every 15 minutes
 - **Dry runs.** A pull request that changes the schedule runs its unit tests (`tools/test_check_schedule.py`) and a dry run that dispatches nothing.
 
 The two scheduled checks take an optional `sha` as well as `ref`. Their run names and logs show only the SHA and the pull request number, never a trove-app branch name; a `ref` is read from the event and resolved to its commit before anything prints it.
+
+### Trove release cut
+
+Friday 5 p.m. Eastern (both `0 21` and `0 22` UTC crons fire; the gate keeps the one that is 5 p.m. in New York), or by hand. **`dry_run` defaults to `true`**, and the schedule only dry-runs until the repository variable `TROVE_RELEASE_CUT_LIVE` is `true`.
+
+- **Version.** The cut ships trove-app main's `MARKETING_VERSION` (for example 1.2) and tags `v1.2`. Its notes pull request moves main to 1.3, so it has to merge before the next Friday; the cut refuses to run while the tag exists and main still says 1.2.
+- **Numbers.** One above the highest build number App Store Connect has seen and the highest version code Play has seen (`tools/store_numbers.py`, read-only), unless `build_number` or `version_code` is given.
+- **Notes.** Pull requests merged since the last `v1.x` tag (the last 7 days for the first cut), from main's squash and merge commits. They go in the GitHub release and in trove-app's `docs/releases.md` through the pull request, never in this log.
+- **Writes.** The publish job mints a trove-kitchen-ci token with `contents: write` and `pull_requests: write` on trove-app only, so the app's installation needs **Contents: read and write** on trove-app. Builds are dispatched with this repository's `GITHUB_TOKEN` (`actions: write`, that job only).
+- **Manual.** App Store submission, Play beyond internal and web production are printed in the run summary for Samuel.
+- **Pull requests** that change it run `tools/release_cut.py test` and a plan with no store reads (the environments are main-only).
 
 ### Trove database ops
 

@@ -1,0 +1,292 @@
+name: Trove release cut
+
+# The Friday weekly release (Samuel, Dec 4; trove-app docs/releases.md "Weekly release").
+# Cuts trove-app main as it stands:
+#
+#   plan      reads main's commit and MARKETING_VERSION (that is the version that ships), the
+#             last v1.x tag and the pull requests merged since. Contents-read token.
+#   numbers   reads the highest build number App Store Connect has seen (trove-testflight) and
+#             the highest version code Play has seen (trove-android), and adds one. Read-only.
+#   publish   (not on a dry run) tags v<version> on the cut commit, creates the GitHub release
+#             with the notes, and opens a trove-app pull request that writes the notes into
+#             docs/releases.md and moves MARKETING_VERSION to the next version. Contents and
+#             pull-requests write token, trove-app only.
+#   dispatch  (not on a dry run) starts ios-testflight.yml (upload, backend production) and
+#             android-play.yml (Play internal track) at the cut commit.
+#   steps     prints what stays manual for Samuel: App Store submission, Play beyond internal,
+#             web production.
+#
+# dry_run defaults to true: plan and numbers run, nothing is written or dispatched.
+# The schedule only ever dry-runs until the repository variable TROVE_RELEASE_CUT_LIVE is `true`
+# (set it when Samuel says go). Friday 5 p.m. Eastern is 22:00 UTC in winter and 21:00 UTC in
+# summer, so both crons fire and the gate keeps the one that is 5 p.m. in New York.
+#
+# trove-app is private and this repository is public: the log shows versions, commits, counts and
+# pull request numbers only, never a pull request title or trove-app text. Nothing is uploaded as an
+# artifact (anyone can download them here).
+
+run-name: 'Trove release cut${{ github.event_name == ''pull_request'' && '' (pull request dry run)'' || (github.event_name == ''schedule'' && '' (Friday)'' || (inputs.dry_run && '' (dry run)'' || '''')) }}'
+
+on:
+  schedule:
+    - cron: '0 21 * * 5'
+    - cron: '0 22 * * 5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Plan and read store numbers only; tag, write and dispatch nothing
+        required: true
+        type: boolean
+        default: true
+      build_number:
+        description: TestFlight build number (empty = one above App Store Connect's highest)
+        required: false
+        type: string
+      version_code:
+        description: Play version code (empty = one above Play's highest)
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release-cut.yml
+      - tools/release_cut.py
+      - tools/store_numbers.py
+
+# One cut at a time, never cancelled half way: a cancelled publish could leave a tag without its PR.
+concurrency:
+  group: trove-release-cut
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      dry: ${{ steps.gate.outputs.dry }}
+      build_number: ${{ steps.gate.outputs.build_number }}
+      version_code: ${{ steps.gate.outputs.version_code }}
+    steps:
+      - name: Decide whether this is a real cut
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          LIVE: ${{ vars.TROVE_RELEASE_CUT_LIVE }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          run=true; dry=true
+          case "$EVENT" in
+            schedule)
+              # Which cron fired, not the clock: scheduled runs can start late.
+              offset="$(TZ=America/New_York date +%z)"
+              want="0 22 * * 5"; [ "$offset" = -0400 ] && want="0 21 * * 5"
+              if [ "$SCHEDULE" != "$want" ]; then
+                echo "New York is at UTC$offset, so 5 p.m. is the other cron; skipping this one."
+                run=false
+              fi
+              [ "$LIVE" = true ] && dry=false
+              [ "$dry" = true ] && echo "Scheduled runs dry-run until TROVE_RELEASE_CUT_LIVE is true." ;;
+            workflow_dispatch)
+              [ "$(jq -r '.inputs.dry_run' "$GITHUB_EVENT_PATH")" = false ] && dry=false ;;
+          esac
+          if [ "$dry" = false ] && [ "$REF" != refs/heads/main ]; then
+            echo "A real cut runs from this repository's main only."; exit 1
+          fi
+          build="$(jq -r '.inputs.build_number // ""' "$GITHUB_EVENT_PATH")"
+          code="$(jq -r '.inputs.version_code // ""' "$GITHUB_EVENT_PATH")"
+          for n in "$build" "$code"; do
+            [ -z "$n" ] || [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "build_number and version_code must be whole numbers"; exit 1; }
+          done
+          echo "Dry run: $dry"
+          { echo "run=$run"; echo "dry=$dry"; echo "build_number=$build"; echo "version_code=$code"; } >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      next_version: ${{ steps.plan.outputs.next_version }}
+      pr_count: ${{ steps.plan.outputs.pr_count }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - run: python3 -I tools/release_cut.py test
+
+      - name: Mint a read-only token for trove-app
+        id: source-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: read
+
+      - name: Plan the cut
+        id: plan
+        env:
+          TOKEN: ${{ steps.source-token.outputs.token }}
+        run: python3 -I tools/release_cut.py plan
+
+  # Store numbers: environments are main-only, so a pull request's dry run skips them.
+  ios-number:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && github.event_name != 'pull_request' && needs.gate.outputs.build_number == ''
+    runs-on: ubuntu-24.04
+    environment: trove-testflight
+    timeout-minutes: 10
+    outputs:
+      next: ${{ steps.read.outputs.next }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]==2.10.1'
+      - name: Read App Store Connect's highest build number
+        id: read
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: '"$RUNNER_TEMP/venv/bin/python" -I tools/store_numbers.py ios'
+
+  android-number:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && github.event_name != 'pull_request' && needs.gate.outputs.version_code == ''
+    runs-on: ubuntu-24.04
+    environment: trove-android
+    timeout-minutes: 10
+    outputs:
+      next: ${{ steps.read.outputs.next }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check google-auth==2.35.0 requests==2.32.3
+      - name: Read Play's highest version code
+        id: read
+        env:
+          TROVE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.TROVE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: '"$RUNNER_TEMP/venv/bin/python" -I tools/store_numbers.py android'
+
+  numbers:
+    needs: [gate, ios-number, android-number]
+    if: always() && needs.gate.outputs.run == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build_number: ${{ steps.pick.outputs.build_number }}
+      version_code: ${{ steps.pick.outputs.version_code }}
+    steps:
+      - name: Pick the build number and version code
+        id: pick
+        env:
+          BUILD_OVERRIDE: ${{ needs.gate.outputs.build_number }}
+          CODE_OVERRIDE: ${{ needs.gate.outputs.version_code }}
+          BUILD_READ: ${{ needs.ios-number.outputs.next }}
+          CODE_READ: ${{ needs.android-number.outputs.next }}
+        run: |
+          build="${BUILD_OVERRIDE:-$BUILD_READ}"; code="${CODE_OVERRIDE:-$CODE_READ}"
+          echo "TestFlight build number: ${build:-not read (pull request dry run)}"
+          echo "Play version code: ${code:-not read (pull request dry run)}"
+          { echo "build_number=$build"; echo "version_code=$code"; } >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [gate, plan, numbers]
+    if: needs.gate.outputs.dry == 'false' && needs.numbers.outputs.build_number != '' && needs.numbers.outputs.version_code != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Needs trove-kitchen-ci to hold Contents: write on trove-app (it was read-only before the cut).
+      - name: Mint a contents and pull-requests write token for trove-app
+        id: write-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.TROVE_CI_APP_ID }}
+          private-key: ${{ secrets.TROVE_CI_APP_PRIVATE_KEY }}
+          owner: Trove-Kitchen
+          repositories: trove-app
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Tag, release and open the notes pull request
+        env:
+          TOKEN: ${{ steps.write-token.outputs.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD_NUMBER: ${{ needs.numbers.outputs.build_number }}
+          VERSION_CODE: ${{ needs.numbers.outputs.version_code }}
+        run: python3 -I tools/release_cut.py publish
+
+  dispatch:
+    needs: [gate, plan, numbers, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the TestFlight and Play internal builds of the cut commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD_NUMBER: ${{ needs.numbers.outputs.build_number }}
+          VERSION_CODE: ${{ needs.numbers.outputs.version_code }}
+        run: |
+          gh workflow run ios-testflight.yml -R "$GITHUB_REPOSITORY" --ref main \
+            -f dry_run=false -f build_number="$BUILD_NUMBER" -f backend=production -f ref="$SHA"
+          echo "Started Trove iOS: TestFlight upload, build $BUILD_NUMBER, backend production."
+          gh workflow run android-play.yml -R "$GITHUB_REPOSITORY" --ref main \
+            -f dry_run=false -f version_code="$VERSION_CODE" -f version_name="$VERSION" -f backend=production -f ref="$SHA"
+          echo "Started Trove Android: Play internal, version code $VERSION_CODE, version $VERSION."
+
+  steps:
+    needs: [gate, plan, numbers, publish, dispatch]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Print what was done and what waits for Samuel
+        env:
+          DRY: ${{ needs.gate.outputs.dry }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NEXT: ${{ needs.plan.outputs.next_version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          PRS: ${{ needs.plan.outputs.pr_count }}
+          BUILD_NUMBER: ${{ needs.numbers.outputs.build_number }}
+          VERSION_CODE: ${{ needs.numbers.outputs.version_code }}
+          PLAN: ${{ needs.plan.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          DISPATCH: ${{ needs.dispatch.result }}
+        run: |
+          {
+            echo "## Trove release cut ${VERSION:+v$VERSION}"
+            echo
+            if [ "$PLAN" != success ]; then
+              echo "The plan failed; nothing was tagged or built. See the plan job."
+            elif [ "$DRY" = true ]; then
+              echo "**Dry run.** Would tag \`v$VERSION\` at \`${SHA:0:9}\` ($PRS pull requests), upload TestFlight build ${BUILD_NUMBER:-?} (production) and Play internal version code ${VERSION_CODE:-?}, and open the notes pull request that moves main to $NEXT. Nothing was written or dispatched."
+            else
+              echo "Publish: $PUBLISH. Builds dispatched: $DISPATCH."
+              echo "Tagged \`v$VERSION\` at \`${SHA:0:9}\` ($PRS pull requests). TestFlight build $BUILD_NUMBER and Play internal $VERSION_CODE were started; the notes pull request on trove-app moves main to $NEXT and is merged by the cloud lane once its review is clean."
+            fi
+            echo
+            echo "### Waits for Samuel"
+            echo
+            echo "1. **App Store:** once TestFlight build ${BUILD_NUMBER:-N} has processed and been tried, App Store Connect → Trove → version $VERSION → choose build ${BUILD_NUMBER:-N} → Submit for Review."
+            echo "2. **Play beyond internal:** Play Console → Trove → Test and release → Internal testing → version code ${VERSION_CODE:-N} → Promote release (closed testing or production) → Review → Start rollout."
+            echo "3. **Web production:** there is no web production workflow yet; staging already has every merge. Promote the deployment of \`${SHA:0:9}\` to production by hand once you approve it."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
