@@ -288,8 +288,10 @@ jobs:
               WIDGETS) pairs="$pairs WIDGETS=$BUNDLE_BASE.widgets" ;;
             esac
           done
-          if [ -n "$cert_sha1" ] && python3 -m pip install --quiet --disable-pip-version-check --user 'pyjwt[crypto]==2.10.1' > /dev/null 2>&1; then
-            python3 "$GITHUB_WORKSPACE/scripts/asc_profiles.py" "$api" "$cert_sha1" $pairs || echo "::warning::App Store Connect profiles unavailable; using the stored ones."
+          venv="$RUNNER_TEMP/asc-venv"
+          if [ -n "$cert_sha1" ] && python3 -m venv "$venv" > /dev/null 2>&1 \
+            && "$venv/bin/pip" install --quiet --disable-pip-version-check 'pyjwt[crypto]==2.10.1' > /dev/null 2>&1; then
+            "$venv/bin/python" "$GITHUB_WORKSPACE/scripts/asc_profiles.py" "$api" "$cert_sha1" $pairs || echo "::warning::App Store Connect profiles unavailable; using the stored ones."
           else
             echo "::warning::Couldn't read the certificate or install PyJWT; using the stored profiles."
           fi
