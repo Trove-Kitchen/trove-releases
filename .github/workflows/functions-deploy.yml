@@ -32,6 +32,12 @@ name: Trove functions deploy
 #   so it deploys with --no-verify-jwt. Its function secret: ANTHROPIC_API_KEY; unset, every call answers 503.
 #   creator-digest (the weekly "New from @x" push, trove-app 0063) is called by creator-digest.yml with a bearer
 #   secret (CREATOR_DIGEST_SECRET), so it deploys with --no-verify-jwt. It only sends when CREATOR_DIGEST_SEND is on.
+#   sms-guard (trove-app 0065) is Supabase Auth's Send SMS hook: Auth calls it with a Standard Webhooks signature
+#   (SEND_SMS_HOOK_SECRET), so it deploys with --no-verify-jwt. It limits sends per number, range and hour, then
+#   sends through Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_SMS_FROM). Nothing calls it until the hook is on.
+#   app-integrity (the real-app check, trove-app 0067) is called by the phones with the anon key, so it deploys with
+#   --no-verify-jwt. Its function secrets: APP_INTEGRITY_SECRET, PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON; with the first
+#   unset it answers 503 and the phones go on without a token.
 # - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
 #   token, set by the local lane). The project is chosen from the target here, never
 #   from a secret, so a staging run can't reach production.
@@ -54,7 +60,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token, equipment-offers, ask-trove, creator-digest]
+        options: [push-dispatch, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token, equipment-offers, ask-trove, creator-digest, sms-guard, app-integrity]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -90,7 +96,7 @@ jobs:
             *) echo "unknown target"; exit 1 ;;
           esac
           case "$fn" in
-            push-dispatch|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key|ask-trove|creator-digest) jwt=off ;;
+            push-dispatch|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key|ask-trove|creator-digest|sms-guard|app-integrity) jwt=off ;;
             delete-account|kroger-token|equipment-offers) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac
