@@ -35,6 +35,7 @@ Munch.xcodeproj/**	ios	*
 Munch.xcworkspace/**	ios	*
 android/app/src/main/java/**/MainActivity.kt	android	*
 android/app/src/main/java/**/Account.kt	android	*
+android/app/src/main/java/**/PhoneSignIn*.kt	android	phone-sign-in
 android/app/src/main/java/**/Onboarding*.kt	android	*
 android/app/src/main/java/**/GoogleSignIn.kt	android	google-sign-in
 android/app/src/main/java/**/TroveComponents.kt	android	*
@@ -49,7 +50,7 @@ android/gradle/**	android	*
 
 # Features whose files belong to one flow or a few. (Dec 9: rows for the flows added since Dec 3. The review
 # sheet lives in the plate files, so they run the review flows too.)
-Munch/Onboarding*.swift	ios	onboarding,first-screen
+Munch/Onboarding*.swift	ios	onboarding,first-screen,phone-sign-in
 Munch/ImportCardsView.swift	ios	import-card,import-loading
 android/app/src/main/java/**/ImportCards*.kt	android	import-card,import-loading
 Munch/ReviewPrompt.swift	ios	plates,review-photo,tap-to-rate,composer-photos
@@ -101,6 +102,8 @@ LICENSE	both	-
 
 # Everything else in an app is shared by its screens.
 Munch/**	ios	*
+MunchMatching/Sources/MunchMatching/PhoneSignIn.swift	ios	phone-sign-in
+MunchMatching/Tests/MunchMatchingTests/PhoneSignInTests.swift	ios	-
 MunchMatching/**	ios	*
 MunchShareExtension/**	ios	*
 CareKit-2-2.1-slider/**	ios	*
