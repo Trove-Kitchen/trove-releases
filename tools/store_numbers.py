@@ -1,6 +1,8 @@
 """The next unused build number for Trove on a store (release-cut.yml).
 
-    store_numbers.py ios       highest CFBundleVersion App Store Connect has seen, plus one
+    store_numbers.py ios       highest CFBundleVersion App Store Connect has for the version in
+                               VERSION (e.g. 1.2), plus one. Apple wants build numbers unique and
+                               rising within a version; an older version's numbers don't count
     store_numbers.py android   highest versionCode Play has seen (any bundle, APK or track), plus one
 
 Read-only: the Play edit it opens is deleted unused. Prints the numbers only and writes
@@ -38,8 +40,11 @@ def ios() -> int:
     apps = call("/v1/apps", {"filter[bundleId]": BUNDLE_ID})["data"]
     if not apps:
         sys.exit("No App Store Connect app with Trove's bundle id")
-    builds = call("/v1/builds", {"filter[app]": apps[0]["id"], "sort": "-uploadedDate",
-                                 "limit": "200", "fields[builds]": "version"})["data"]
+    version = os.environ.get("VERSION", "")
+    if not version.replace(".", "").isdigit():
+        sys.exit("VERSION must be the marketing version, e.g. 1.2")
+    builds = call("/v1/builds", {"filter[app]": apps[0]["id"], "filter[preReleaseVersion.version]": version,
+                                 "sort": "-uploadedDate", "limit": "200", "fields[builds]": "version"})["data"]
     numbers = [int(b["attributes"]["version"]) for b in builds if b["attributes"]["version"].isdigit()]
     return max(numbers, default=0)
 
@@ -80,7 +85,8 @@ if __name__ == "__main__":
     if store not in ("ios", "android"):
         sys.exit(__doc__)
     highest = ios() if store == "ios" else android()
-    print(f"Highest {'build number on App Store Connect' if store == 'ios' else 'version code on Play'}: {highest}")
+    what = f"build number on App Store Connect for {os.environ['VERSION']}" if store == "ios" else "version code on Play"
+    print(f"Highest {what}: {highest}")
     print(f"Next: {highest + 1}")
     with open(os.environ.get("GITHUB_OUTPUT", "/dev/stdout"), "a", encoding="utf-8") as f:
         f.write(f"next={highest + 1}\n")
