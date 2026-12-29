@@ -56,7 +56,7 @@ The two scheduled checks take an optional `sha` as well as `ref`. Their run name
 Friday 5 p.m. Eastern (both `0 21` and `0 22` UTC crons fire; the gate keeps the one that is 5 p.m. in New York), or by hand. **`dry_run` defaults to `true`**, and the schedule only dry-runs until the repository variable `TROVE_RELEASE_CUT_LIVE` is `true`.
 
 - **Version.** The cut ships trove-app main's `MARKETING_VERSION` (for example 1.2) and tags `v1.2`. Its notes pull request moves main to 1.3, so it has to merge before the next Friday; the cut refuses to run while the tag exists and main still says 1.2.
-- **Numbers.** One above the highest build number App Store Connect has seen and the highest version code Play has seen (`tools/store_numbers.py`, read-only), unless `build_number` or `version_code` is given.
+- **Numbers.** One above the highest build number App Store Connect has for the version being cut (Apple only needs them rising within a version) and the highest version code Play has seen (`tools/store_numbers.py`, read-only), unless `build_number` or `version_code` is given.
 - **Notes.** Pull requests merged since the last `v1.x` tag (the last 7 days for the first cut), from main's squash and merge commits. They go in the GitHub release and in trove-app's `docs/releases.md` through the pull request, never in this log.
 - **Writes.** The publish job mints a trove-kitchen-ci token with `contents: write` and `pull_requests: write` on trove-app only, so the app's installation needs **Contents: read and write** on trove-app. Builds are dispatched with this repository's `GITHUB_TOKEN` (`actions: write`, that job only).
 - **Manual.** App Store submission, Play beyond internal and web production are printed in the run summary for Samuel.

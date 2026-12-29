@@ -5,7 +5,7 @@ name: Trove release cut
 #
 #   plan      reads main's commit and MARKETING_VERSION (that is the version that ships), the
 #             last v1.x tag and the pull requests merged since. Contents-read token.
-#   numbers   reads the highest build number App Store Connect has seen (trove-testflight) and
+#   numbers   reads the highest build number App Store Connect has for that version (trove-testflight) and
 #             the highest version code Play has seen (trove-android), and adds one. Read-only.
 #   publish   (not on a dry run) tags v<version> on the cut commit, creates the GitHub release
 #             with the notes, and opens a trove-app pull request that writes the notes into
@@ -139,7 +139,7 @@ jobs:
 
   # Store numbers: environments are main-only, so a pull request's dry run skips them.
   ios-number:
-    needs: gate
+    needs: [gate, plan]
     if: needs.gate.outputs.run == 'true' && github.event_name != 'pull_request' && needs.gate.outputs.build_number == ''
     runs-on: ubuntu-24.04
     environment: trove-testflight
@@ -157,6 +157,7 @@ jobs:
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: '"$RUNNER_TEMP/venv/bin/python" -I tools/store_numbers.py ios'
 
   android-number:
@@ -179,7 +180,7 @@ jobs:
         run: '"$RUNNER_TEMP/venv/bin/python" -I tools/store_numbers.py android'
 
   numbers:
-    needs: [gate, ios-number, android-number]
+    needs: [gate, plan, ios-number, android-number]
     if: always() && needs.gate.outputs.run == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -196,6 +197,8 @@ jobs:
           CODE_READ: ${{ needs.android-number.outputs.next }}
         run: |
           build="${BUILD_OVERRIDE:-$BUILD_READ}"; code="${CODE_OVERRIDE:-$CODE_READ}"
+          # testflight-details.yml takes six digits at most.
+          [ -z "$build" ] || [ "${#build}" -le 6 ] || { echo "TestFlight build number $build is over six digits; pass build_number."; exit 1; }
           echo "TestFlight build number: ${build:-not read (pull request dry run)}"
           echo "Play version code: ${code:-not read (pull request dry run)}"
           { echo "build_number=$build"; echo "version_code=$code"; } >> "$GITHUB_OUTPUT"
