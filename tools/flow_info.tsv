@@ -40,6 +40,8 @@ tap-to-rate	import-and-collect	import-and-collect	150	90
 how-was-it	add-to-meal-plan	add-to-meal-plan	150	60
 composer-photos	import-and-collect	-	130	10
 push-opens-recipe	sign-in	sign-in	60	40
+# friends-on-trove added Dec 29 (trove-app #976): signed in only, needs no imported recipe (times est.).
+friends-on-trove	sign-in	sign-in	90	60
 import-facebook	sign-in	sign-in	180	150
 import-threads	sign-in	sign-in	180	150
 onboarding	sign-in	-	200	10
