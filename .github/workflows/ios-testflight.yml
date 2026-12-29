@@ -55,6 +55,7 @@ jobs:
     timeout-minutes: 90
     env:
       TEAM_ID: R6A892D599
+      BUNDLE_BASE: ade-studios.Munch-RKCK
     steps:
       - name: Check out this repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -252,6 +253,8 @@ jobs:
         run: |
           if [ -z "$CERT_P12" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$PROFILE_APP" ] || [ -z "$PROFILE_SHARE" ]; then
             echo "No manual signing secrets; archive and export use automatic signing."
+            # Automatic signing can't tell whether App Attest is on the App ID: leave it out.
+            /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.devicecheck.appattest-environment" app/Munch/Munch.entitlements > /dev/null 2>&1 || true
             echo "manual=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -270,10 +273,34 @@ jobs:
           kinds="APP SHARE"
           if [ -n "$PROFILE_NOTIF" ]; then kinds="$kinds NOTIF"; else echo "No notification service profile stored."; fi
           if [ -n "$PROFILE_WIDGETS" ]; then kinds="$kinds WIDGETS"; else echo "No widgets profile stored."; fi
+          # Profiles from the App Store Connect API first (scripts/asc_profiles.py): an active App Store
+          # profile with this certificate, created when there is none, so a capability change on an App ID
+          # (which invalidates its stored profiles) doesn't break the build. Any API failure falls back to
+          # the stored profile for that bundle id.
+          api="$RUNNER_TEMP/private/api-profiles"
+          cert_sha1="$(security find-certificate -a -c "Apple Distribution" -Z "$keychain" | awk '/SHA-1/ {print $3; exit}')"
+          pairs=""
+          for kind in $kinds; do
+            case "$kind" in
+              APP) pairs="$pairs APP=$BUNDLE_BASE" ;;
+              SHARE) pairs="$pairs SHARE=$BUNDLE_BASE.share" ;;
+              NOTIF) pairs="$pairs NOTIF=$BUNDLE_BASE.notifications" ;;
+              WIDGETS) pairs="$pairs WIDGETS=$BUNDLE_BASE.widgets" ;;
+            esac
+          done
+          if [ -n "$cert_sha1" ] && python3 -m pip install --quiet --disable-pip-version-check --user 'pyjwt[crypto]==2.10.1' > /dev/null 2>&1; then
+            python3 "$GITHUB_WORKSPACE/scripts/asc_profiles.py" "$api" "$cert_sha1" $pairs || echo "::warning::App Store Connect profiles unavailable; using the stored ones."
+          else
+            echo "::warning::Couldn't read the certificate or install PyJWT; using the stored profiles."
+          fi
           for kind in $kinds; do
             var="PROFILE_$kind"
             file="$RUNNER_TEMP/private/$kind.mobileprovision"
-            printf '%s' "${!var}" | base64 --decode > "$file"
+            if [ -s "$api/$kind.mobileprovision" ]; then
+              cp "$api/$kind.mobileprovision" "$file"
+            else
+              printf '%s' "${!var}" | base64 --decode > "$file"
+            fi
             security cms -D -i "$file" > "$RUNNER_TEMP/private/$kind.plist"
             uuid="$(/usr/libexec/PlistBuddy -c 'Print UUID' "$RUNNER_TEMP/private/$kind.plist")"
             name="$(/usr/libexec/PlistBuddy -c 'Print Name' "$RUNNER_TEMP/private/$kind.plist")"
@@ -284,6 +311,18 @@ jobs:
             echo "${kind}_PROFILE=$name" >> "$GITHUB_ENV"
             echo "$kind profile installed for ${appid#*.}"
           done
+          # App Attest (trove-app docs/security/app-integrity.md): keep the entitlement only when the app's
+          # profile grants it, so a build before the capability is on the App ID still signs.
+          ent="app/Munch/Munch.entitlements"
+          aa="com.apple.developer.devicecheck.appattest-environment"
+          if /usr/libexec/PlistBuddy -c "Print :$aa" "$ent" > /dev/null 2>&1; then
+            if /usr/libexec/PlistBuddy -c "Print Entitlements:$aa" "$RUNNER_TEMP/private/APP.plist" > /dev/null 2>&1; then
+              echo "App Attest: the app profile grants it; the entitlement stays."
+            else
+              /usr/libexec/PlistBuddy -c "Delete :$aa" "$ent"
+              echo "::notice::App Attest is not on the App ID yet; this build leaves the entitlement out."
+            fi
+          fi
           echo "manual=true" >> "$GITHUB_OUTPUT"
 
       - name: Archive
