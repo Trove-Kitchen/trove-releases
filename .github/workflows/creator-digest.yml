@@ -1,0 +1,72 @@
+name: Trove creator digest
+
+# Runs the weekly "New from @x" digest (trove-app supabase/functions/creator-digest, migration
+# 0063) on trove-staging or trove production.
+#
+# - The schedule only ever runs a dry run on staging: it counts who is due a digest and writes
+#   nothing. Sending is a manual dispatch with mode `send`, and the function also refuses to send
+#   unless its own secret CREATOR_DIGEST_SEND is `on` on that project. Production sending is off:
+#   it needs Samuel's approval in `trove-production` for each run and CREATOR_DIGEST_SEND on there.
+# - Needs the environment secret CREATOR_DIGEST_SECRET (the same value as the function secret of
+#   that name). Without it the run says so and stops: a scheduled run passes, a dispatch fails.
+# - This log is public. It prints the target, the mode and the function's answer, which is counts
+#   only (people, creators, recipes, queued). Never a name, handle, title or account id.
+
+run-name: 'Trove creator digest: ${{ inputs.mode || ''dry_run'' }} on ${{ inputs.target || ''staging'' }}'
+
+on:
+  schedule:
+    - cron: '13 15 * * 1'   # Mondays 15:13 UTC, dry run on staging only
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which project
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      mode:
+        description: dry_run counts only; send queues the pushes
+        required: true
+        default: dry_run
+        type: choice
+        options: [dry_run, send]
+
+concurrency:
+  group: trove-creator-digest-${{ inputs.target || 'staging' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.target == 'production' && 'trove-production' || 'trove-staging' }}
+    timeout-minutes: 10
+    steps:
+      - name: Run the digest
+        env:
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'staging' }}
+          MODE: ${{ github.event_name == 'schedule' && 'dry_run' || inputs.mode }}
+          SECRET: ${{ secrets.CREATOR_DIGEST_SECRET }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            production) ref=pfkhrnbgxaamrugdlqxm ;;
+            staging) ref=kcmldknrfijrhacnqwjx ;;
+            *) echo "unknown target"; exit 1 ;;
+          esac
+          case "$MODE" in dry_run|send) ;; *) echo "unknown mode"; exit 1 ;; esac
+          if [ -z "$SECRET" ]; then
+            echo "CREATOR_DIGEST_SECRET is not set for $TARGET; nothing ran."
+            [ "$EVENT" = schedule ] && exit 0 || exit 1
+          fi
+          status=$(curl -sS -o answer.json -w '%{http_code}' --max-time 120 \
+            -X POST "https://$ref.supabase.co/functions/v1/creator-digest" \
+            -H "authorization: Bearer $SECRET" -H 'content-type: application/json' \
+            --data "{\"mode\":\"$MODE\"}")
+          echo "$TARGET $MODE: HTTP $status"
+          jq -c '{mode, people, creators, recipes, queued, error}' answer.json 2>/dev/null || echo "no JSON answer"
+          [ "$status" = 200 ]

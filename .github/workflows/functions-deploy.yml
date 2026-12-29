@@ -30,6 +30,8 @@ name: Trove functions deploy
 #   SOVRN_SECRET_KEY; with either unset it answers mode "off" and never calls Sovrn (trove-app docs/DEPLOYMENT.md).
 #   ask-trove (Ask Pip) checks the caller's JWT itself (Auth getUser; anonymous and signed-out calls get 401),
 #   so it deploys with --no-verify-jwt. Its function secret: ANTHROPIC_API_KEY; unset, every call answers 503.
+#   creator-digest (the weekly "New from @x" push, trove-app 0063) is called by creator-digest.yml with a bearer
+#   secret (CREATOR_DIGEST_SECRET), so it deploys with --no-verify-jwt. It only sends when CREATOR_DIGEST_SEND is on.
 # - Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access
 #   token, set by the local lane). The project is chosen from the target here, never
 #   from a secret, so a staging run can't reach production.
@@ -52,7 +54,7 @@ on:
         required: true
         default: push-dispatch
         type: choice
-        options: [push-dispatch, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token, equipment-offers, ask-trove]
+        options: [push-dispatch, zoho-user-sync, delete-account, revenuecat-webhook, resolver-media, creator-request-alert, share-key, kroger-token, equipment-offers, ask-trove, creator-digest]
       sha:
         description: trove-app commit to deploy instead of main (full SHA)
         required: false
@@ -88,7 +90,7 @@ jobs:
             *) echo "unknown target"; exit 1 ;;
           esac
           case "$fn" in
-            push-dispatch|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key|ask-trove) jwt=off ;;
+            push-dispatch|zoho-user-sync|revenuecat-webhook|resolver-media|creator-request-alert|share-key|ask-trove|creator-digest) jwt=off ;;
             delete-account|kroger-token|equipment-offers) jwt=on ;;
             *) echo "unknown function"; exit 1 ;;
           esac
