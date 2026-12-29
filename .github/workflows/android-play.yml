@@ -261,8 +261,9 @@ jobs:
           # Kroger send-to-cart (trove-app KrogerCart.kt): the public client id only. The client secret
           # never enters the APK; it is a function secret on kroger-token (functions-deploy.yml), and
           # sign-in fails until that function has KROGER_CLIENT_ID and KROGER_CLIENT_SECRET for the
-          # same backend. Empty = Kroger hidden, as before.
-          KROGER_CLIENT_ID: ${{ secrets.KROGER_CLIENT_ID }}
+          # same backend (both Supabase projects have them since Dec 29). The id is public (it is in
+          # Kroger's authorize URL), so the Trove App's id is the default; a KROGER_CLIENT_ID secret overrides it.
+          KROGER_CLIENT_ID: ${{ secrets.KROGER_CLIENT_ID || 'munchapp-bbcf0zcj' }}
         run: |
           echo "Backend: $BACKEND"
           # `a && b || c` falls back to production when a staging secret is empty.
