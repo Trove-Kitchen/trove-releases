@@ -60,6 +60,9 @@ android/app/src/main/java/**/ReviewPrompt.kt	android	plates,review-photo,tap-to-
 android/app/src/main/java/**/ShareActivity.kt	android	share-to-trove
 android/app/src/main/java/**/DeepLinks.kt	android	push-opens-recipe
 Munch/DeepLinks.swift	ios	push-opens-recipe
+Munch/FriendsOnTrove.swift	ios	friends-on-trove
+android/app/src/main/java/**/FriendsScreens.kt	android	friends-on-trove
+android/app/src/main/java/**/ContactMatching.kt	android	friends-on-trove
 Munch/Grocery*.swift	ios	stock-grocery-item
 android/app/src/main/java/**/Grocery*.kt	android	stock-grocery-item
 android/app/src/main/java/**/KrogerCart.kt	android	stock-grocery-item
