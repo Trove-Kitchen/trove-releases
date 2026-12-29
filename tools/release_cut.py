@@ -190,7 +190,8 @@ def cut_state(sha: str):
 def plan() -> None:
     sha = call("GET", "/commits/main")["sha"]
     version, prev, prs = cut_state(sha)
-    print(f"Cut v{version} at {sha[:9]}: {len(prs)} pull requests since {prev or 'the last 7 days (no earlier tag)'}.")
+    print(f"Cut v{version} at {sha[:9]}: {len(prs)} pull requests "
+          f"{f'since {prev}' if prev else 'in the last 7 days (no earlier tag)'}.")
     print(f"After the cut, main moves to {next_version(version)}.")
     output(sha=sha, version=version, next_version=next_version(version), prev_tag=prev or "", pr_count=len(prs))
 
