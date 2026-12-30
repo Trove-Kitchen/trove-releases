@@ -13,3 +13,5 @@ python3 tools/trove-social/social.py open-edits --app /Applications/Edits.app
 ```
 
 The macOS integration job tests the launch helper against the Edits installer from Meta and validates a handoff containing a synthetic reel. It records the app version and whether the process stays running. Edits uses short-lived codes and QR codes to sign in, so inspect that screen on a user-controlled device.
+
+The automation probe checks whether Edits exports an AppleScript dictionary and whether the runner can read its accessibility windows or post input events. It runs against the signed-out app and records capability results in the job log.

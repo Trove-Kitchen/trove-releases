@@ -1,0 +1,47 @@
+name: Trove Social Edits automation probe
+
+on:
+  push:
+    branches: [codex/trove-social-edits-automation]
+    paths:
+      - tools/trove-social/**
+      - .github/workflows/trove-social-edits-automation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Launch the official signed-out Edits build
+        run: |
+          test "$(uname -m)" = arm64
+          out="$RUNNER_TEMP/trove-edits-probe"
+          mkdir -p "$out/mounted"
+          python3 tools/trove-social/download_edits.py "$out/Edits.dmg"
+          hdiutil attach "$out/Edits.dmg" -readonly -nobrowse -noautoopen -mountpoint "$out/mounted"
+          trap 'hdiutil detach "$out/mounted" >/dev/null' EXIT
+          ditto "$out/mounted/Edits.app" "$out/Edits.app"
+          python3 tools/trove-social/social.py open-edits --app "$out/Edits.app"
+
+      - name: Check Edits scripting and UI automation capabilities
+        run: |
+          app="$RUNNER_TEMP/trove-edits-probe/Edits.app"
+          definition="$RUNNER_TEMP/trove-edits-probe/edits.sdef"
+          if /usr/bin/sdef "$app" >"$definition" && test -s "$definition"; then
+            printf 'Edits exposes a scripting dictionary.\n'
+          else
+            printf 'Edits did not expose a scripting dictionary to sdef.\n'
+          fi
+          swift tools/trove-social/probe_edits.swift "$app"
