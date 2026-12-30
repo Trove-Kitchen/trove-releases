@@ -12,4 +12,4 @@ On an Apple Silicon Mac, open the official Edits app for the final editing pass.
 python3 tools/trove-social/social.py open-edits --app /Applications/Edits.app
 ```
 
-The macOS integration job builds a synthetic reel, validates its handoff, then downloads Edits from Meta and tests the launch helper. The job captures the initial window when the runner permits screen capture. Treat a running process as a launch check. The sign-in screen requires visual verification and account sign-in happens on a user-controlled device.
+The macOS integration job tests the launch helper against the Edits installer from Meta and validates a handoff containing a synthetic reel. It records the app version and whether the process stays running. Edits uses short-lived codes and QR codes to sign in, so inspect that screen on a user-controlled device.
