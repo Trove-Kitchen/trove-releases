@@ -137,20 +137,12 @@ func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
     Thread.sleep(forTimeInterval: 0.5)
 }
 
-func typeText(_ text: String) {
-    let characters = Array(text.utf16)
-    for pressed in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: pressed)
-        characters.withUnsafeBufferPointer { pointer in
-            event?.keyboardSetUnicodeString(stringLength: pointer.count, unicodeString: pointer.baseAddress)
-        }
-        event?.post(tap: .cghidEventTap)
-    }
-}
-
 func choosePath(_ path: String) {
     key(5, [.maskCommand, .maskShift])
-    typeText(path)
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    guard pasteboard.setString(path, forType: .string) else { return }
+    key(9, [.maskCommand])
     Thread.sleep(forTimeInterval: 1)
     key(36)
 }
