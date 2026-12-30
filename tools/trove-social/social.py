@@ -70,9 +70,10 @@ def open_edits(app):
         bundle = plistlib.load(stream)
     if bundle.get("CFBundleIdentifier") != EDITS_ID:
         raise ValueError("The bundle is not Meta Edits.")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     subprocess.run([
-        "codesign", "--verify", "--deep", "--strict",
-        "-R", f'anchor apple generic and identifier "{EDITS_ID}"', str(app),
+        "codesign", "--verify", "--strict",
+        "-R", f'=anchor apple generic and identifier "{EDITS_ID}"', str(app),
     ], check=True)
     subprocess.run(["open", "-a", str(app)], check=True)
 
