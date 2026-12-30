@@ -17,7 +17,7 @@ defaults:
 
 jobs:
   handoff:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -38,6 +38,8 @@ jobs:
           ditto "$mount/Edits.app" "$out/Edits.app"
           python3 tools/trove-social/social.py open-edits --app "$out/Edits.app" | tee "$out/edits-launch.json"
           /usr/sbin/screencapture -x "$out/edits-screen.png" || echo "Screen capture unavailable on this runner."
+          sleep 45
+          /usr/sbin/screencapture -x "$out/edits-sign-in.png" || echo "Sign-in capture unavailable on this runner."
 
       - name: Test the video handoff
         if: ${{ !cancelled() }}
@@ -60,5 +62,6 @@ jobs:
             ${{ runner.temp }}/trove-social/handoff/manifest.json
             ${{ runner.temp }}/trove-social/edits-launch.json
             ${{ runner.temp }}/trove-social/edits-screen.png
+            ${{ runner.temp }}/trove-social/edits-sign-in.png
           if-no-files-found: warn
           retention-days: 3
