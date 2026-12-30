@@ -66,6 +66,8 @@ jobs:
           retention-days: 1
 
       - name: Wait for phone approval and test import and export
+        env:
+          EDITS_JOIN_APPROVED: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Run the user-approved Edits join integration test' }}
         run: |
           out="$RUNNER_TEMP/edits-export-test"
           "$out/test-edits" "$out" 800

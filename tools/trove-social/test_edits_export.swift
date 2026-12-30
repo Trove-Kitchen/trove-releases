@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreImage
 import Foundation
 import Vision
 
@@ -34,11 +35,25 @@ let outcome = work.appendingPathComponent("outcome.txt")
 let fixture = work.appendingPathComponent("input/Trove-Test-Clip.mp4")
 let output = work.appendingPathComponent("output", isDirectory: true)
 let source = CGEventSource(stateID: .combinedSessionState)
+let axApp = AXUIElementCreateApplication(edits.processIdentifier)
+AXUIElementSetMessagingTimeout(axApp, 1)
+let joinApproved = ProcessInfo.processInfo.environment["EDITS_JOIN_APPROVED"] == "true"
 
 func stage(_ message: String) {
     try? (message + "\n").write(to: outcome, atomically: true, encoding: .utf8)
     print(message)
     fflush(stdout)
+}
+
+func recognize(_ handler: VNImageRequestHandler) throws -> Screen {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    try handler.perform([request])
+    return Screen(labels: (request.results ?? []).compactMap { observation in
+        guard let value = observation.topCandidates(1).first else { return nil }
+        return Label(text: value.string.lowercased().trimmingCharacters(in: .whitespaces),
+                     bounds: observation.boundingBox)
+    })
 }
 
 func screen() -> Screen {
@@ -50,15 +65,7 @@ func screen() -> Screen {
         try capture.run()
         capture.waitUntilExit()
         guard capture.terminationStatus == 0 else { return Screen(labels: []) }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        let handler = VNImageRequestHandler(url: frame)
-        try handler.perform([request])
-        return Screen(labels: (request.results ?? []).compactMap { observation in
-            guard let value = observation.topCandidates(1).first else { return nil }
-            return Label(text: value.string.lowercased().trimmingCharacters(in: .whitespaces),
-                         bounds: observation.boundingBox)
-        })
+        return try recognize(VNImageRequestHandler(url: frame))
     } catch {
         return Screen(labels: [])
     }
@@ -83,6 +90,42 @@ func click(_ label: Label) {
                 mouseButton: .left)?.post(tap: .cghidEventTap)
     }
     Thread.sleep(forTimeInterval: 0.65)
+}
+
+func pressAppButton(_ titles: [String]) -> Bool {
+    var remaining: [AXUIElement] = [axApp]
+    var visited = 0
+    while !remaining.isEmpty, visited < 250 {
+        let element = remaining.removeLast()
+        visited += 1
+        for attribute in [kAXTitleAttribute, kAXDescriptionAttribute] {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+               let title = value as? String,
+               titles.contains(title.lowercased().trimmingCharacters(in: .whitespaces)),
+               AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                Thread.sleep(forTimeInterval: 0.65)
+                return true
+            }
+        }
+        var children: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) == .success,
+           let elements = children as? [AXUIElement] {
+            remaining.append(contentsOf: elements)
+        }
+    }
+    return false
+}
+
+func joinEdits(_ current: Screen) -> Bool {
+    let title = ["join edits"]
+    if pressAppButton(title) { return true }
+    let darkButtonLabels = CIImage(contentsOf: frame).flatMap { image in
+        try? recognize(VNImageRequestHandler(ciImage: image.applyingFilter("CIColorInvert")))
+    }
+    guard let button = current.find(title) ?? darkButtonLabels?.find(title) else { return false }
+    click(button)
+    return true
 }
 
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
@@ -112,7 +155,7 @@ func choosePath(_ path: String) {
     key(36)
 }
 
-let projectLabels = ["new project", "create project", "start a project", "start new project", "create a project"]
+let projectLabels = ["new project", "create project", "start a project", "start new project", "create a project", "create your first project"]
 let importLabels = ["import", "import media", "import files", "browse files", "choose files", "from files", "add media", "add clips"]
 let exportLabels = ["export", "export video"]
 let pickerLabels = ["recents", "favorites", "locations"]
@@ -120,13 +163,28 @@ let welcomeLabels = ["got it", "done", "not now"]
 
 func newProject() -> Screen? {
     var handledWelcome = false
+    var joined = false
     while Date() < deadline {
         let current = screen()
         if current.find(projectLabels) != nil { return current }
         let legalGates = ["you agree to", "by continuing, you agree", "accept the terms"]
         if legalGates.contains(where: current.contains) {
-            stage("Stopped at an explicit terms acceptance screen.")
-            return nil
+            let expectedNotice = current.contains("by joining the edits app") &&
+                current.contains("privacy policy")
+            guard joinApproved, expectedNotice else {
+                stage("Stopped at an explicit terms acceptance screen.")
+                return nil
+            }
+            if !joined {
+                guard joinEdits(current) else {
+                    stage("Reached the approved Edits notice, but could not locate Join Edits.")
+                    return nil
+                }
+                joined = true
+                stage("Selected Join Edits with the user's approval.")
+            }
+            Thread.sleep(forTimeInterval: 1)
+            continue
         }
         let genericNotice = current.contains("privacy policy") || current.contains("welcome to edits")
         if !handledWelcome, genericNotice, let label = current.find(welcomeLabels) {
@@ -206,7 +264,7 @@ func exportFixture(_ editor: Screen) -> Bool {
     return false
 }
 
-_ = edits.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+_ = edits.activate(options: [.activateAllWindows])
 guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
     stage("The runner did not grant GUI automation access.")
     exit(3)
