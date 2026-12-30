@@ -1,0 +1,64 @@
+name: Trove Social macOS handoff
+
+on:
+  push:
+    branches: [codex/trove-social-mac-test]
+    paths:
+      - tools/trove-social/**
+      - .github/workflows/trove-social.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  handoff:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test launch of the official Edits app
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          out="$RUNNER_TEMP/trove-social"
+          mkdir -p "$out"
+          python3 tools/trove-social/download_edits.py "$out/Edits.dmg"
+          mount="$out/mounted"
+          mkdir -p "$mount"
+          hdiutil attach "$out/Edits.dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount"
+          trap 'hdiutil detach "$mount" >/dev/null' EXIT
+          ditto "$mount/Edits.app" "$out/Edits.app"
+          python3 tools/trove-social/social.py open-edits --app "$out/Edits.app" | tee "$out/edits-launch.json"
+          /usr/sbin/screencapture -x "$out/edits-screen.png" || echo "Screen capture unavailable on this runner."
+
+      - name: Test the video handoff
+        if: ${{ !cancelled() }}
+        run: |
+          command -v ffprobe >/dev/null || brew install ffmpeg
+          out="$RUNNER_TEMP/trove-social"
+          mkdir -p "$out"
+          ffmpeg -v error -f lavfi -i 'color=c=0x342c28:s=720x1280:r=24' \
+            -f lavfi -i 'anullsrc=r=48000:cl=mono' -t 1 -c:v libx264 \
+            -pix_fmt yuv420p -c:a aac "$out/fixture.mp4"
+          python3 tools/trove-social/social.py prepare "$out/fixture.mp4" "$out/handoff"
+          cmp "$out/fixture.mp4" "$out/handoff/fixture.mp4"
+
+      - name: Upload launch evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trove-social-launch
+          path: |
+            ${{ runner.temp }}/trove-social/handoff/manifest.json
+            ${{ runner.temp }}/trove-social/edits-launch.json
+            ${{ runner.temp }}/trove-social/edits-screen.png
+          if-no-files-found: warn
+          retention-days: 3
