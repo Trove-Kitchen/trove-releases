@@ -1,0 +1,137 @@
+name: Trove Social Edits import and export test
+
+on:
+  push:
+    branches: [codex/trove-social-edits-export-test]
+    paths:
+      - .github/workflows/trove-social-edits-export-test.yml
+      - tools/trove-social/test_edits_export.swift
+      - tools/trove-social/export-test-recipient.pem
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  export-test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build the automation helper and the two-color test clip
+        run: |
+          test "$(uname -m)" = arm64
+          out="$RUNNER_TEMP/edits-export-test"
+          mkdir -m 700 "$out"
+          mkdir "$out/input" "$out/output" "$out/mounted"
+          ssl="$(brew --prefix openssl@3)/bin/openssl"
+          if ! test -x "$ssl"; then brew install openssl@3; fi
+          printf 'EDITS_TEST_OPENSSL=%s\n' "$ssl" >> "$GITHUB_ENV"
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          ffmpeg -hide_banner -loglevel error \
+            -f lavfi -i color=c=red:s=360x640:r=30:d=1 \
+            -f lavfi -i color=c=blue:s=360x640:r=30:d=1 \
+            -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 \
+            -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0[v]' -map '[v]' -map 2:a \
+            -t 2 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart \
+            "$out/input/Trove-Test-Clip.mp4"
+          swiftc tools/trove-social/test_edits_export.swift -o "$out/test-edits"
+
+      - name: Launch the official Edits build and seal the QR capture
+        run: |
+          out="$RUNNER_TEMP/edits-export-test"
+          python3 tools/trove-social/download_edits.py "$out/Edits.dmg"
+          hdiutil attach "$out/Edits.dmg" -readonly -nobrowse -noautoopen -mountpoint "$out/mounted"
+          trap 'hdiutil detach "$out/mounted" >/dev/null; rm -f "$out/qr.png"' EXIT
+          ditto "$out/mounted/Edits.app" "$out/Edits.app"
+          python3 tools/trove-social/social.py open-edits --app "$out/Edits.app"
+          caffeinate -di -t 1060 >/dev/null 2>&1 &
+          sleep 25
+          /usr/sbin/screencapture -x -m "$out/qr.png"
+          "$EDITS_TEST_OPENSSL" cms -encrypt -aes-256-gcm -binary -outform DER \
+            -in "$out/qr.png" -out "$out/qr.der" tools/trove-social/export-test-recipient.pem
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edits-export-qr-sealed
+          path: ${{ runner.temp }}/edits-export-test/qr.der
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Wait for phone approval and test import and export
+        run: |
+          out="$RUNNER_TEMP/edits-export-test"
+          "$out/test-edits" "$out" 800
+          python3 - "$out" <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          work = Path(sys.argv[1])
+          exported = next(path for path in (work / "output").iterdir()
+                          if path.suffix.lower() in {".mp4", ".mov"} and path.stat().st_size > 4096)
+          info = json.loads(subprocess.check_output(
+              ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(exported)]
+          ))
+          duration = float(info["format"]["duration"])
+          stream = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
+          if not 1.8 <= duration <= 2.3:
+              raise SystemExit(f"Export duration was {duration:.3f}s, expected a two-second clip.")
+
+          def color(time):
+              pixel = subprocess.check_output([
+                  "ffmpeg", "-v", "error", "-ss", str(time), "-i", str(exported),
+                  "-map", "0:v:0", "-frames:v", "1",
+                  "-vf", "crop=8:8:(iw-8)/2:(ih-8)/2,scale=1:1:flags=area,format=rgb24",
+                  "-threads", "1", "-f", "rawvideo", "-",
+              ])
+              return tuple(pixel)
+
+          first = color(0.4)
+          last = color(1.6)
+          if len(first) != 3 or len(last) != 3 or first[0] < 160 or last[2] < 160:
+              raise SystemExit("Export failed the red-to-blue fixture check.")
+          print(json.dumps({
+              "result": "Edits import and export verified",
+              "duration_seconds": duration,
+              "dimensions": [stream["width"], stream["height"]],
+              "video_codec": stream["codec_name"],
+              "red_then_blue": True,
+              "audio_stream_present": any(stream["codec_type"] == "audio" for stream in info["streams"]),
+          }))
+          (work / "validated.path").write_text(str(exported))
+          PY
+
+      - name: Seal the final checkpoint and any verified clip
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/edits-export-test"
+          if test -n "$EDITS_TEST_OPENSSL"; then
+            if test -s "$out/status.png"; then
+              "$EDITS_TEST_OPENSSL" cms -encrypt -aes-256-gcm -binary -outform DER \
+                -in "$out/status.png" -out "$out/checkpoint.der" tools/trove-social/export-test-recipient.pem
+              rm -f "$out/status.png"
+            fi
+            if test -s "$out/validated.path"; then
+              "$EDITS_TEST_OPENSSL" cms -encrypt -aes-256-gcm -binary -outform DER \
+                -in "$(cat "$out/validated.path")" -out "$out/verified-export.der" tools/trove-social/export-test-recipient.pem
+            fi
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: edits-export-result-sealed
+          path: |
+            ${{ runner.temp }}/edits-export-test/checkpoint.der
+            ${{ runner.temp }}/edits-export-test/verified-export.der
+          if-no-files-found: ignore
+          retention-days: 1
