@@ -1,0 +1,83 @@
+name: Trove Social Edits sign-in integration
+
+on:
+  push:
+    branches: [codex/trove-social-edits-sign-in]
+    paths:
+      - .github/workflows/trove-social-sign-in-test.yml
+      - tools/trove-social/sign-in-test-recipient.pem
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sign-in:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Launch Edits and seal the user approval screen
+        run: |
+          test "$(uname -m)" = arm64
+          out="$RUNNER_TEMP/edits-sign-in-test"
+          mkdir -m 700 "$out"
+          ssl="$(brew --prefix openssl@3)/bin/openssl"
+          if ! test -x "$ssl"; then brew install openssl@3; fi
+          printf 'EDITS_TEST_OPENSSL=%s\n' "$ssl" >> "$GITHUB_ENV"
+          python3 tools/trove-social/download_edits.py "$out/Edits.dmg"
+          mkdir "$out/mounted"
+          hdiutil attach "$out/Edits.dmg" -readonly -nobrowse -noautoopen -mountpoint "$out/mounted"
+          trap 'hdiutil detach "$out/mounted" >/dev/null; rm -f "$out/window.png"' EXIT
+          ditto "$out/mounted/Edits.app" "$out/Edits.app"
+          python3 tools/trove-social/social.py open-edits --app "$out/Edits.app"
+          caffeinate -di -t 370 >/dev/null 2>&1 &
+          sleep 45
+          /usr/sbin/screencapture -x "$out/window.png"
+          "$ssl" cms -encrypt -aes-256-gcm -binary -outform DER \
+            -in "$out/window.png" -out "$out/qr.der" tools/trove-social/sign-in-test-recipient.pem
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edits-qr-sealed
+          path: ${{ runner.temp }}/edits-sign-in-test/qr.der
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Seal the first integration checkpoint
+        run: |
+          sleep 90
+          out="$RUNNER_TEMP/edits-sign-in-test"
+          trap 'rm -f "$out/window.png"' EXIT
+          /usr/sbin/screencapture -x "$out/window.png"
+          "$EDITS_TEST_OPENSSL" cms -encrypt -aes-256-gcm -binary -outform DER \
+            -in "$out/window.png" -out "$out/checkpoint.der" tools/trove-social/sign-in-test-recipient.pem
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edits-checkpoint-sealed
+          path: ${{ runner.temp }}/edits-sign-in-test/checkpoint.der
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Seal the final integration checkpoint
+        run: |
+          sleep 150
+          out="$RUNNER_TEMP/edits-sign-in-test"
+          trap 'rm -f "$out/window.png"' EXIT
+          /usr/sbin/screencapture -x "$out/window.png"
+          "$EDITS_TEST_OPENSSL" cms -encrypt -aes-256-gcm -binary -outform DER \
+            -in "$out/window.png" -out "$out/final.der" tools/trove-social/sign-in-test-recipient.pem
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edits-final-sealed
+          path: ${{ runner.temp }}/edits-sign-in-test/final.der
+          if-no-files-found: error
+          retention-days: 1
