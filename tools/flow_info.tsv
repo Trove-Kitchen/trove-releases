@@ -18,6 +18,7 @@
 # added Dec 29 (trove-app phones-sms-signin): signed out on the fixture, so it needs nothing and signs out (est.). Seconds
 # for flows added since Dec 3 are estimates (marked est.) until a sharded run reports their times.
 #
+# save-stays-on-recipe gained an Android block Jan 1 (trove-app #917): signed in, times est.
 # flow	needs_ios	needs_android	secs_ios	secs_android	last
 onboarding-first-screen	-	-	10	90	last
 sign-in	-	-	170	90
@@ -27,7 +28,7 @@ add-to-meal-plan	import-and-collect	import-and-collect	120	35
 stock-grocery-item	add-to-meal-plan	add-to-meal-plan	150	70
 notification-settings	sign-in	sign-in	125	35
 notifications-screen	sign-in	sign-in	255	35
-save-stays-on-recipe	import-and-collect	-	280	10
+save-stays-on-recipe	import-and-collect	sign-in	280	60
 step-photos	sign-in	sign-in	260	130
 filters	import-and-collect	-	145	20
 browse-by-cuisine	sign-in	sign-in	120	60
