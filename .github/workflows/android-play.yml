@@ -33,7 +33,7 @@ on:
       version_name:
         description: versionName shown in Play and on the device
         required: false
-        default: '1.0.0'
+        default: '1.2'
         type: string
       ref:
         description: trove-app branch, tag or commit
